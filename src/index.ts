@@ -2,10 +2,30 @@
 
 import fs from 'fs'
 import path from 'path'
-import { initLogger } from '@/utils/log4js'
+import log4js from 'log4js'
+import { initLogger, startupLog } from '@/utils/log4js'
 import defaultConfig from './defaultConfig'
 import { ENV_PARAMS, File } from './constants'
 import { checkAndCreateDirSync } from './utils'
+
+let loggerReady = false
+let exiting = false
+process.on('unhandledRejection', reason => {
+  if (loggerReady) startupLog.error('Unhandled rejection:', reason)
+  else console.error('Unhandled rejection:', reason)
+})
+process.on('uncaughtException', err => {
+  if (!loggerReady) {
+    console.error('Uncaught exception:', err)
+    process.exit(1)
+  }
+  startupLog.fatal('Uncaught exception:', err)
+  if (exiting) return
+  exiting = true
+  process.exitCode = 1
+  setTimeout(() => process.exit(1), 1000)
+  log4js.shutdown(() => process.exit(1))
+})
 
 type ENV_PARAMS_Type = typeof ENV_PARAMS
 type ENV_PARAMS_Value_Type = ENV_PARAMS_Type[number]
@@ -35,7 +55,7 @@ const envParamKeys = Object.values(ENV_PARAMS).filter(v => v != 'LX_USER_')
         }
         return false
       }),
-  ].map(([e, v]) => `${e}: ${v as string}`)
+  ].map(([e, v]) => `${e}: ${e.startsWith('LX_USER_') ? '******' : v as string}`)
   if (envLog.length) console.log(`Load env: \n  ${envLog.join('\n  ')}`)
 }
 
@@ -58,13 +78,13 @@ const mergeConfigFileEnv = (config: Partial<Record<ENV_PARAMS_Value_Type, string
         envParams[envKey] = value
       }
     } else if (envKey.startsWith('LX_USER_') && value) {
-      const name = k.replace('LX_USER_', '')
+      const name = envKey.replace('LX_USER_', '')
       if (name) {
         envUsers.push({
           name,
           password: value,
         })
-        envLog.push(`${envKey}: ${value}`)
+        envLog.push(`${envKey}: ******`)
       }
     }
   }
@@ -78,7 +98,7 @@ const margeConfig = (p: string) => {
       ? require(p)
       : JSON.parse(fs.readFileSync(p).toString()) as LX.Config
   } catch (err: any) {
-    console.warn('Read config error: ' + (err.message as string))
+    console.warn('Read config error:', p, err instanceof SyntaxError ? 'invalid syntax' : err.message)
     return false
   }
   const newConfig = { ...global.lx.config }
@@ -169,12 +189,13 @@ const checkAndCreateDir = (path: string) => {
 
 const checkUserConfig = (users: LX.Config['users']) => {
   const userNames: string[] = []
-  const passwords: string[] = []
+  const passwordOwners = new Map<string, string>()
   for (const user of users) {
     if (userNames.includes(user.name)) exit('User name duplicate: ' + user.name)
-    if (passwords.includes(user.password)) exit('User password duplicate: ' + user.password)
+    const owner = passwordOwners.get(user.password)
+    if (owner !== undefined) exit(`User password duplicate: ${owner} and ${user.name}`)
     userNames.push(user.name)
-    passwords.push(user.password)
+    passwordOwners.set(user.password, user.name)
   }
 }
 
@@ -184,7 +205,7 @@ checkAndCreateDir(global.lx.userPath)
 checkUserConfig(global.lx.config.users)
 
 console.log(`Users:
-${global.lx.config.users.map(user => `  ${user.name}: ${user.password}`).join('\n') || '  No User'}
+${global.lx.config.users.map(user => `  ${user.name}`).join('\n') || '  No User'}
 `)
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { getUserDirname } = require('@/user')
@@ -194,6 +215,7 @@ for (const user of global.lx.config.users) {
   user.dataPath = dataPath
 }
 initLogger()
+loggerReady = true
 
 
 /**

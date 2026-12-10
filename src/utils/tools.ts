@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, publicEncrypt, privateDecrypt, consta
 // import { join } from 'node:path'
 import zlib from 'node:zlib'
 import type http from 'node:http'
+import { MAX_GZIP_OUTPUT } from '@/constants'
 // import getStore from '@/utils/store'
 import { syncLog } from './log4js'
 import { getUserName } from '../user/data'
@@ -69,7 +70,7 @@ const gzip = async(data: string) => new Promise<string>((resolve, reject) => {
   })
 })
 const unGzip = async(data: string) => new Promise<string>((resolve, reject) => {
-  zlib.gunzip(Buffer.from(data, 'base64'), (err, buf) => {
+  zlib.gunzip(Buffer.from(data, 'base64'), { maxOutputLength: MAX_GZIP_OUTPUT }, (err, buf) => {
     if (err) {
       reject(err)
       return

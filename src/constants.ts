@@ -45,6 +45,9 @@ export const SYNC_CLOSE_CODE = {
   failed: 4100,
 } as const
 
+export const MAX_WS_PAYLOAD = 32 * 1024 * 1024
+export const MAX_GZIP_OUTPUT = 128 * 1024 * 1024
+
 export const TRANS_MODE: Readonly<Record<LX.Sync.List.SyncMode, LX.Sync.List.SyncMode>> = {
   merge_local_remote: 'merge_remote_local',
   merge_remote_local: 'merge_local_remote',

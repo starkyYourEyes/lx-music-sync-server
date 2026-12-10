@@ -102,7 +102,9 @@ export class UserDataManage {
   }
 
   saveClientKeyInfo = (keyInfo: LX.Sync.KeyInfo) => {
-    if (this.devicesInfo.clients[keyInfo.clientId] == null && Object.keys(this.devicesInfo.clients).length > 101) throw new Error('max keys')
+    if (this.devicesInfo.clients[keyInfo.clientId] == null && Object.keys(this.devicesInfo.clients).length > 101) {
+      throw new Error(`max keys for user ${this.userName}: remove an old device before pairing`)
+    }
     this.devicesInfo.clients[keyInfo.clientId] = keyInfo
     this.saveDevicesInfoThrottle()
   }

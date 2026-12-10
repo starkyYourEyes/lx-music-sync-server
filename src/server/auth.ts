@@ -57,14 +57,15 @@ const verifyByCode = (encryptMsg: string, users: LX.Config['users']) => {
       const deviceName = data[2] || 'Unknown'
       const isMobile = data[3] == 'lx_music_mobile'
       const keyInfo = createClientKeyInfo(deviceName, isMobile)
-      const userSpace = getUserSpace(userInfo.name)
-      userSpace.dataManage.saveClientKeyInfo(keyInfo)
-      setUserName(keyInfo.clientId, userInfo.name)
-      return rsaEncrypt(Buffer.from(JSON.stringify({
+      const response = rsaEncrypt(Buffer.from(JSON.stringify({
         clientId: keyInfo.clientId,
         key: keyInfo.key,
         serverName: global.lx.config.serverName,
       })), publicKey)
+      const userSpace = getUserSpace(userInfo.name)
+      userSpace.dataManage.saveClientKeyInfo(keyInfo)
+      setUserName(keyInfo.clientId, userInfo.name)
+      return response
     }
   }
   return null

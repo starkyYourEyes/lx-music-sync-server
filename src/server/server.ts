@@ -1,10 +1,10 @@
 import http, { type IncomingMessage } from 'node:http'
-import { WebSocketServer } from 'ws'
+import { WebSocket, WebSocketServer } from 'ws'
 import { registerLocalSyncEvent, callObj, sync } from './sync'
 import { authCode, authConnect } from './auth'
 import { getAddress, sendStatus, decryptMsg, encryptMsg } from '@/utils/tools'
 import { accessLog, startupLog, syncLog } from '@/utils/log4js'
-import { SYNC_CLOSE_CODE, SYNC_CODE } from '@/constants'
+import { MAX_WS_PAYLOAD, SYNC_CLOSE_CODE, SYNC_CODE } from '@/constants'
 import { getUserSpace, releaseUserSpace, getUserName, getServerId } from '@/user'
 import { createMsg2call } from 'message2call'
 
@@ -40,7 +40,7 @@ let host = 'http://localhost'
 
 const checkDuplicateClient = (newSocket: LX.Socket) => {
   for (const client of [...wss!.clients]) {
-    if (client === newSocket || client.keyInfo.clientId != newSocket.keyInfo.clientId) continue
+    if (client === newSocket || client.keyInfo?.clientId != newSocket.keyInfo.clientId) continue
     syncLog.info('duplicate client', client.userInfo.name, client.keyInfo.deviceName)
     client.isReady = false
     for (const name of Object.keys(client.moduleReadys) as Array<keyof LX.Socket['moduleReadys']>) {
@@ -72,10 +72,9 @@ const handleConnection = async(socket: LX.Socket, request: IncomingMessage) => {
     return
   }
   keyInfo.lastConnectDate = Date.now()
-  userSpace.dataManage.saveClientKeyInfo(keyInfo)
-  //   // socket.lx_keyInfo = keyInfo
   socket.keyInfo = keyInfo
   socket.userInfo = user
+  userSpace.dataManage.saveClientKeyInfo(keyInfo)
 
   checkDuplicateClient(socket)
 
@@ -125,6 +124,38 @@ function onSocketError(err: Error) {
   console.error(err)
 }
 
+const closeFailedSocket = (socket: LX.Socket) => {
+  try {
+    socket.close(SYNC_CLOSE_CODE.failed)
+  } catch (err) {
+    syncLog.warn('socket close failed:', err)
+  }
+}
+
+export const sendMessage = (socket: LX.Socket, data: Record<string, unknown>) => {
+  const isRequest = 'path' in data
+  if (socket.readyState !== WebSocket.OPEN) {
+    if (isRequest) throw new Error('disconnected')
+    return
+  }
+
+  let message: string
+  try {
+    message = JSON.stringify(data)
+  } catch (err) {
+    if (isRequest) throw err
+    syncLog.error('serialize reply error:', err)
+    closeFailedSocket(socket)
+    return
+  }
+  void encryptMsg(socket.keyInfo, message).then(encoded => {
+    if (socket.readyState === WebSocket.OPEN) socket.send(encoded)
+  }).catch(err => {
+    syncLog.error('send message error:', err)
+    closeFailedSocket(socket)
+  })
+}
+
 const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Promise((resolve, reject) => {
   const httpServer = http.createServer((req, res) => {
     // console.log(req.url)
@@ -141,8 +172,12 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
         msg = SYNC_CODE.idPrefix + getServerId()
         break
       case '/ah':
-        void authCode(req, res, lx.config.users)
-        break
+        void authCode(req, res, lx.config.users).catch(err => {
+          syncLog.error('pairing failed:', err)
+          res.statusCode = 500
+          res.end('Internal Server Error')
+        })
+        return
       default:
         code = 401
         msg = 'Forbidden'
@@ -155,9 +190,14 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
 
   wss = new WebSocketServer({
     noServer: true,
+    maxPayload: MAX_WS_PAYLOAD,
   })
 
+  wss.on('error', err => syncLog.warn('WebSocket server error:', err))
   wss.on('connection', function(socket, request) {
+    socket.on('error', err => {
+      syncLog.warn('WebSocket error:', socket.userInfo?.name ?? '', socket.keyInfo?.deviceName ?? '', err)
+    })
     socket.isReady = false
     socket.moduleReadys = {
       list: false,
@@ -181,20 +221,11 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
     // const events = new Map<keyof LX.Sync.ActionSyncType, Array<(err: Error | null, data: LX.Sync.ActionSyncType[keyof LX.Sync.ActionSyncType]) => void>>()
     // let events: Partial<{ [K in keyof LX.Sync.ActionSyncType]: Array<(data: LX.Sync.ActionSyncType[K]) => void> }> = {}
     let closeEvents: Array<(err: Error) => (void | Promise<void>)> = []
-    let disconnected = false
     const msg2call = createMsg2call<LX.Sync.ClientSyncActions>({
       funcsObj: callObj,
       timeout: 120 * 1000,
       sendMessage(data) {
-        if (disconnected) throw new Error('disconnected')
-        void encryptMsg(socket.keyInfo, JSON.stringify(data)).then((data) => {
-          // console.log('sendData', eventName)
-          socket.send(data)
-        }).catch(err => {
-          syncLog.error('encrypt message error:', err)
-          syncLog.error(err.message)
-          socket.close(SYNC_CLOSE_CODE.failed)
-        })
+        sendMessage(socket, data)
       },
       onCallBeforeParams(rawArgs) {
         return [socket, ...rawArgs]
@@ -221,16 +252,16 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
         let syncData: any
         try {
           syncData = JSON.parse(data)
-        } catch (err) {
-          syncLog.error('parse message error:', err)
-          socket.close(SYNC_CLOSE_CODE.failed)
+        } catch {
+          // JSON.parse errors can quote input containing credentials.
+          syncLog.error('parse message error: invalid JSON', socket.userInfo?.name, socket.keyInfo?.deviceName)
+          closeFailedSocket(socket)
           return
         }
         msg2call.message(syncData)
       }).catch(err => {
         syncLog.error('decrypt message error:', err)
-        syncLog.error(err.message)
-        socket.close(SYNC_CLOSE_CODE.failed)
+        closeFailedSocket(socket)
       })
     })
     socket.addEventListener('close', () => {
@@ -241,15 +272,13 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
         syncLog.error(err?.message)
       }
       closeEvents = []
-      disconnected = true
       msg2call.destroy()
       if (socket.isReady) {
         accessLog.info('deconnection', socket.userInfo.name, socket.keyInfo.deviceName)
         // events = {}
         if (!status.devices.map(d => getUserName(d.clientId)).filter(n => n == socket.userInfo.name).length) handleUnconnection(socket.userInfo.name)
       } else {
-        const queryData = new URL(request.url as string, host).searchParams
-        accessLog.info('deconnection', queryData.get('i'))
+        accessLog.info('deconnection', socket.keyInfo?.clientId)
       }
     })
     socket.onClose = function(handler: typeof closeEvents[number]) {
@@ -263,7 +292,10 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
       for (const client of wss.clients) handler(client)
     }
 
-    void handleConnection(socket, request)
+    void handleConnection(socket, request).catch(err => {
+      syncLog.error('connection setup failed:', socket.userInfo?.name ?? '', socket.keyInfo?.deviceName ?? '', err)
+      closeFailedSocket(socket)
+    })
   })
 
   httpServer.on('upgrade', function upgrade(request, socket, head) {
@@ -286,6 +318,7 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
 
   const interval = setInterval(() => {
     wss?.clients.forEach(socket => {
+      if (socket.readyState !== WebSocket.OPEN) return
       if (socket.isAlive == false) {
         syncLog.info('alive check false:', socket.userInfo.name, socket.keyInfo.deviceName)
         socket.terminate()
@@ -294,7 +327,7 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
 
       socket.isAlive = false
       socket.ping(noop)
-      if (socket.keyInfo.isMobile) socket.send('ping', noop)
+      if (socket.keyInfo?.isMobile) socket.send('ping', noop)
     })
   }, 30000)
 
