@@ -34,3 +34,9 @@ export const featureVersion = {
   party: 1,
   userApi: 1,
 } as const
+
+export const getAdvertisedFeatures = (): LX.Sync.SupportedFeatures => {
+  const features: LX.Sync.SupportedFeatures = { ...featureVersion }
+  if (!listProfile.isEnabled()) delete features.listProfile
+  return features
+}

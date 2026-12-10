@@ -278,7 +278,13 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
         // events = {}
         if (!status.devices.map(d => getUserName(d.clientId)).filter(n => n == socket.userInfo.name).length) handleUnconnection(socket.userInfo.name)
       } else {
-        accessLog.info('deconnection', socket.keyInfo?.clientId)
+        let clientId = ''
+        try {
+          clientId = new URL(request.url ?? '', host).searchParams.get('i') ?? ''
+        } catch {
+          // An invalid request URL leaves the client ID empty.
+        }
+        accessLog.info('deconnection', clientId)
       }
     })
     socket.onClose = function(handler: typeof closeEvents[number]) {

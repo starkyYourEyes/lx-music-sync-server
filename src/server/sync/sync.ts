@@ -1,5 +1,5 @@
 import { FeaturesList } from '@/constants'
-import { featureVersion, modules } from '@/modules'
+import { getAdvertisedFeatures, modules } from '@/modules'
 
 
 export const sync = async(socket: LX.Socket) => {
@@ -7,7 +7,8 @@ export const sync = async(socket: LX.Socket) => {
   socket.onClose(() => {
     disconnected = true
   })
-  const enabledFeatures = await socket.remote.getEnabledFeatures('server', featureVersion)
+  const supportedFeatures = getAdvertisedFeatures()
+  const enabledFeatures = await socket.remote.getEnabledFeatures('server', supportedFeatures)
 
   if (disconnected) throw new Error('disconnected')
   for (const moduleName of FeaturesList) {
@@ -19,7 +20,7 @@ export const sync = async(socket: LX.Socket) => {
         }
         break
       case 'listProfile':
-        if (enabledFeatures.listProfile && socket.moduleReadys.list) {
+        if (supportedFeatures.listProfile && enabledFeatures.listProfile && socket.moduleReadys.list) {
           socket.feature.listProfile = enabledFeatures.listProfile
           await modules.listProfile.sync(socket)
         }

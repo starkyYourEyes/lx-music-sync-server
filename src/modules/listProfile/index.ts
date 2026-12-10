@@ -10,12 +10,14 @@ const epochs = new WeakMap<LX.Socket, number>()
 const watched = new WeakSet<LX.Socket>()
 let server: LX.SocketServer | undefined
 
+export const isEnabled = () => global.lx.config['listProfile.enabled'] === true
+
 const listIds = async(userName: string) => {
   const data = await getUserSpace(userName).listManage.getListData()
   return ['default', 'love', ...data.userList.map(list => list.id)]
 }
 const assertEnabled = (socket: LX.Socket, epoch: number) => {
-  if (socket.readyState != 1 || !socket.moduleReadys.list || !socket.feature.listProfile || (epochs.get(socket) ?? 0) != epoch) {
+  if (!isEnabled() || socket.readyState != 1 || !socket.moduleReadys.list || !socket.feature.listProfile || (epochs.get(socket) ?? 0) != epoch) {
     throw new Error('Playlist profile sync disabled or list not ready')
   }
 }
@@ -75,7 +77,7 @@ const run = async(socket: LX.Socket): Promise<void> => {
   return state.promise
 }
 const request = (socket: LX.Socket) => {
-  if (!socket.moduleReadys?.listProfile || !socket.moduleReadys.list || !socket.feature.listProfile || socket.readyState != 1) return
+  if (!isEnabled() || !socket.moduleReadys?.listProfile || !socket.moduleReadys.list || !socket.feature.listProfile || socket.readyState != 1) return
   const epoch = epochs.get(socket) ?? 0
   void run(socket).catch(error => {
     if ((epochs.get(socket) ?? 0) != epoch) return
@@ -120,6 +122,7 @@ let unregister: (() => void) | undefined
 export const unregisterEvent = () => { unregister?.(); unregister = undefined; server = undefined }
 export const registerEvent = (wss: LX.SocketServer) => {
   unregisterEvent()
+  if (!isEnabled()) return
   server = wss
   const reconcile = (userName: string, removedIds: string[] = []) => {
     const store = getUserSpace(userName).profileStore

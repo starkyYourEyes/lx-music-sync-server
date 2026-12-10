@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import defaultConfig from '../src/defaultConfig'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lx-profile-session-'))
 global.lx = {
   logPath: path.join(root, 'logs'), dataPath: root, userPath: path.join(root, 'users'),
-  config: { serverName: 'test', 'proxy.enabled': false, 'proxy.header': 'x-real-ip', maxSnapshotNum: 10, 'list.addMusicLocationType': 'top', users: [] },
+  config: { ...defaultConfig, serverName: 'test', 'listProfile.enabled': true, users: [] },
 }
 fs.mkdirSync(global.lx.userPath, { recursive: true })
 const { getUserSpace, getUserDirname } = require('../src/user')
@@ -184,4 +185,80 @@ test('legacy-only users do not acquire profile storage or new profile ID restric
     peer.close()
     module.unregisterEvent()
   }
+})
+
+test.describe('playlist profiles with the default configuration', () => {
+  const configured = global.lx.config
+  test.before(() => { global.lx.config = { ...defaultConfig, users: configured.users } })
+  test.after(() => { global.lx.config = configured })
+
+  test('advertises only the other four features and ignores a client enabling profiles', async t => {
+    const { modules, sync } = require('../src/server/sync')
+    const list = modules.list
+    modules.list = { ...list, sync: async(socket: LX.Socket) => { socket.moduleReadys.list = true } }
+    t.after(() => { modules.list = list })
+    const peer = socket('alice', 'default-negotiation')
+    t.after(() => peer.close())
+    peer.moduleReadys.list = false
+    peer.feature.listProfile = false
+    let profileReads = 0
+    peer.remoteQueueListProfile.profile_sync_get = async() => {
+      profileReads++
+      return peer.read()
+    }
+    let advertised: LX.Sync.SupportedFeatures | undefined
+    let finished = false
+    peer.remote = {
+      getEnabledFeatures: async(_type: string, versions: LX.Sync.SupportedFeatures) => {
+        advertised = versions
+        return { list: { skipSnapshot: true }, listProfile: {} }
+      },
+      finished: async() => { finished = true },
+    }
+    await sync(peer)
+    assert.deepEqual(advertised, { list: 1, dislike: 1, party: 1, userApi: 1 })
+    assert.equal(peer.moduleReadys.list, true)
+    assert.equal(profileReads, 0)
+    assert.equal(peer.feature.listProfile, false)
+    assert.equal(peer.moduleReadys.listProfile, false)
+    assert.equal(finished, true)
+  })
+
+  test('ignores profile capability changes and still applies list capability changes', async t => {
+    const handler = require('../src/server/sync/handler').default
+    const peer = socket('alice', 'default-changes')
+    t.after(() => peer.close())
+    peer.feature.listProfile = false
+    await handler.onFeatureChanged(peer, { listProfile: {} })
+    assert.equal(peer.feature.listProfile, false)
+    assert.equal(peer.moduleReadys.listProfile, false)
+    await handler.onFeatureChanged(peer, { list: false, listProfile: {} })
+    assert.equal(peer.moduleReadys.list, false)
+    assert.equal(peer.feature.list, false)
+    assert.equal(peer.feature.listProfile, false)
+  })
+
+  test('rejects profile requests even when the socket reports both modules ready', async t => {
+    const { handler } = require('../src/modules/listProfile')
+    const peer = socket('alice', 'default-request')
+    t.after(() => peer.close())
+    peer.moduleReadys.listProfile = true
+    let listReads = 0
+    peer.remoteQueueList.list_sync_get_md5 = async() => {
+      listReads++
+      return ''
+    }
+    await assert.rejects(handler.profile_sync_request(peer), /disabled|not enabled/i)
+    assert.equal(listReads, 0)
+  })
+
+  test('does not register profile listeners for list membership changes', t => {
+    const module = require('../src/modules/listProfile')
+    t.after(() => module.unregisterEvent())
+    const events = ['list_create', 'list_remove', 'list_data_overwrite']
+    const counts = () => events.map(event => global.event_list.listenerCount(event))
+    const before = counts()
+    module.registerEvent({ clients })
+    assert.deepEqual(counts(), before)
+  })
 })

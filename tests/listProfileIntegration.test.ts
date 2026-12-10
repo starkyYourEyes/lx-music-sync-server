@@ -14,7 +14,7 @@ if (!fs.existsSync(path.join(desktop, 'scripts/test-utils/load-ts-module.js')) |
 const load = require(path.join(desktop, 'scripts/test-utils/load-ts-module'))
 const clone = value => JSON.parse(JSON.stringify(value))
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lx-cross-profile-'))
-global.lx = { logPath: path.join(root, 'logs'), dataPath: root, userPath: path.join(root, 'users'), config: { serverName: 'test', 'proxy.enabled': false, 'proxy.header': 'x-real-ip', maxSnapshotNum: 10, 'list.addMusicLocationType': 'top', users: [] }, event_list: new EventEmitter() }
+global.lx = { logPath: path.join(root, 'logs'), dataPath: root, userPath: path.join(root, 'users'), config: { serverName: 'test', 'proxy.enabled': false, 'proxy.header': 'x-real-ip', maxSnapshotNum: 10, 'list.addMusicLocationType': 'top', 'listProfile.enabled': true, users: [] }, event_list: new EventEmitter() }
 global.state_event = new EventEmitter()
 fs.mkdirSync(global.lx.userPath, { recursive: true })
 const { getUserSpace, getUserDirname, releaseUserSpace } = require('../src/user')

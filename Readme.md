@@ -7,7 +7,7 @@ LX Music 数据同步服务端。本项目目前用于收藏列表数据同步�
 | 功能 | 支持范围 |
 | --- | --- |
 | 歌单和歌曲 | 试听列表、我的收藏、自建／导入歌单；创建、删除、改名、排序、歌曲增删改、移动、合并和覆盖 |
-| 歌单资料 | 支持 `listProfile:1` 的客户端之间同步“我的／外部”分组、HTTP(S) 封面链接、简介和创建时间；列表及歌曲顺序继续使用 `list:1` |
+| 歌单资料 | 默认关闭，在 `config.js` 中设置 `'listProfile.enabled': true` 或设置环境变量 `LIST_PROFILE_ENABLED=true` 即可开启。支持 `listProfile:1` 的客户端之间可同步“我的／外部”分组、HTTP(S) 封面链接、简介和创建时间。列表及歌曲顺序继续使用 `list:1`。 |
 | 屏蔽列表 | 屏蔽规则及快照同步 |
 | 一起听 | 房间和成员、播放状态／进度／速率、队列与控制权限 |
 | 自定义音源 | 服务端现有协议为 `userApi:1`；当前桌面／手机源码要求 v2，因此不会与本服务启用音源同步，需单独升级音源协议 |
@@ -81,7 +81,7 @@ npm run build
 
 ### 配置 `config.js`
 
-按照文件中的说明配置好本目录下的 `config.js` 文件
+按照文件中的说明配置好本目录下的 `config.js` 文件。公共配置项 `'listProfile.enabled'` 控制所有用户的歌单资料同步，默认值为 `false`。设为 `true` 并重启服务后开启。
 
 ### 配置 `ecosystem.config.js` 中的 `env_production`
 
@@ -220,6 +220,7 @@ server {
 | `MAX_SNAPSHOT_NUM` | 公共最大备份快照数。 |
 | `SERVER_NAME` | 同步服务名称。 |
 | `LIST_ADD_MUSIC_LOCATION_TYPE` | 公共添加歌曲到我的列表时的方式，可用值为 `top` 和 `bottom`。 |
+| `LIST_PROFILE_ENABLED` | 歌单资料同步开关。`true` 或 `1` 开启，`false` 或 `0` 关闭。这四个值优先于配置文件中的 `'listProfile.enabled'`。 |
 | `LX_USER_` | 以 `LX_USER_` 开头的环境变量将被识别为用户配置，可用的配置语法为：<br />1. `LX_USER_user1='xxx'`；<br />2. `LX_USER_user1='{"password":"xxx"}'`。<br />其中 `LX_USER_` 会被去掉，剩下的 `user1` 为用户名，`xxx` 为用户密码（**连接码**）。<br />配置方式 1 为简写模式，只指定用户名及密码（链接码），其他配置使用公共配置。<br />配置方式 2 为 JSON 字符串格式，配置内容参考 `config.js`，由于该方式在变量名指定了用户名，所以 JSON 里的用户名是可选的。 |
 
 ### PM2 常用命令

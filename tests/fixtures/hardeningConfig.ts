@@ -13,6 +13,22 @@ validation.isValidUTF8 = (buf: Buffer) => !buf.equals(Buffer.from('fixture-utf8-
 
 process.on('message', (action: string) => {
   switch (action) {
+    case 'list profile enabled':
+      process.send!(global.lx.config['listProfile.enabled'] ?? null)
+      return
+    case 'device removed after upgrade': {
+      const { getUserSpace } = require('../../src/user') as typeof import('../../src/user')
+      const manager = getUserSpace('alice').dataManage
+      const get = manager.getClientKeyInfo
+      manager.getClientKeyInfo = id => {
+        manager.getClientKeyInfo = () => {
+          manager.getClientKeyInfo = get
+          return null
+        }
+        return get(id)
+      }
+      break
+    }
     case 'invalid public key': {
       const encrypt = crypto.publicEncrypt
       crypto.publicEncrypt = (_key, data) => {

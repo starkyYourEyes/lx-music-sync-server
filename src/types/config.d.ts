@@ -54,6 +54,11 @@ declare namespace LX {
     'list.addMusicLocationType': AddMusicLocationType
 
     /**
+     * 是否启用歌单资料同步
+     */
+    'listProfile.enabled': boolean
+
+    /**
      * 同步用户
      */
     users: UserConfig[]

@@ -33,11 +33,11 @@ const { publicKey, privateKey } = generateKeyPairSync('rsa', {
 
 after(() => fs.rmSync(root, { recursive: true, force: true }))
 
-async function launchServer(mode: 'normal' | 'duplicate' | 'invalid-config' = 'normal') {
+async function launchServer(mode: 'normal' | 'duplicate' | 'invalid-config' = 'normal', profile?: { config: boolean, env?: string }) {
   const dir = fs.mkdtempSync(path.join(root, 'server-'))
   const logPath = path.join(dir, 'logs')
   const configPath = path.join(dir, mode === 'invalid-config' ? 'settings.json' : 'settings.js')
-  const config = { 'env.LX_USER_full': mode === 'duplicate' ? password : fullPassword }
+  const config = { 'env.LX_USER_full': mode === 'duplicate' ? password : fullPassword, 'listProfile.enabled': profile?.config }
   fs.writeFileSync(configPath, mode === 'invalid-config' ? roomPassword : [
     'require(' + JSON.stringify(require.resolve('./fixtures/hardeningConfig')) + ')',
     'module.exports = ' + JSON.stringify(config),
@@ -63,6 +63,7 @@ async function launchServer(mode: 'normal' | 'duplicate' | 'invalid-config' = 'n
       ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LX_USER_'))),
       BIND_IP: host, PORT: String(port), LOG_PATH: logPath, DATA_PATH: dir, CONFIG_PATH: configPath,
       PROXY_HEADER: 'x-test-ip', LX_USER_alice: password,
+      LIST_PROFILE_ENABLED: profile?.env,
     },
   })
   let stdout = ''
@@ -112,10 +113,10 @@ async function ready(server: Server) {
   })
 }
 
-async function signal(server: Server, action: string) {
+async function signal(server: Server, action: string, expected: string | boolean = action) {
   const ack = once(server.child, 'message', { signal: AbortSignal.timeout(3000) })
   server.child.send(action)
-  assert.equal((await ack)[0], action)
+  assert.equal((await ack)[0], expected)
 }
 
 function pair(server: Server, device: string, secret = password, ip = host) {
@@ -159,6 +160,17 @@ describe('sync server connection isolation', () => {
     const ws = await connect(server, 'mobile')
     assert.equal(ws.readyState, WebSocket.OPEN)
     ws.close()
+  })
+
+  it('logs the requested device ID when a socket closes before key information is available', async() => {
+    await signal(server, 'device removed after upgrade')
+    const ws = await connect(server, 'removed-device')
+    const [code] = await once(ws, 'close', { signal: AbortSignal.timeout(3000) })
+    assert.equal(code, SYNC_CLOSE_CODE.failed)
+    const clientId = new URL(ws.url).searchParams.get('i')
+    assert.ok(clientId)
+    const accessLog = path.join(server.logPath, 'access.log')
+    await until(() => fs.readFileSync(accessLog, 'utf8').includes('deconnection ' + clientId))
   })
 
   it('isolates a UTF-8 receiver error while another device still answers pings', async() => {
@@ -227,6 +239,27 @@ describe('sync server connection isolation', () => {
     await signal(server, 'rejection')
     await until(() => /fixture unhandled rejection\n\s+at /.test(fs.readFileSync(path.join(server.logPath, 'errors.log'), 'utf8')))
   })
+})
+
+describe('playlist profile startup configuration', () => {
+  for (const [config, env, expected] of [
+    [true, undefined, true],
+    [false, 'true', true],
+    [false, '1', true],
+    [true, 'false', false],
+    [true, '0', false],
+    [true, 'invalid', true],
+  ] as const) {
+    it(`resolves config ${config} and LIST_PROFILE_ENABLED=${env} to ${expected}`, async() => {
+      const server = await launchServer('normal', { config, env })
+      try {
+        await ready(server)
+        await signal(server, 'list profile enabled', expected)
+      } finally {
+        await server.stop()
+      }
+    })
+  }
 })
 
 describe('process diagnostics', () => {

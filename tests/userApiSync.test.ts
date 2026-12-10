@@ -14,6 +14,7 @@ global.lx = {
     'proxy.header': 'x-real-ip',
     maxSnapshotNum: 10,
     'list.addMusicLocationType': 'top',
+    'listProfile.enabled': false,
     users: [],
   },
 }
