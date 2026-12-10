@@ -1,5 +1,7 @@
 # User API Sync Implementation Plan
 
+> 自定义音源同步功能已于 2026-12-10 移除。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add `userApi` custom source synchronization to the sync server protocol.

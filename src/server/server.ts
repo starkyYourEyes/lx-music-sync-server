@@ -204,14 +204,12 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
       listProfile: false,
       dislike: false,
       party: false,
-      userApi: false,
     }
     socket.feature = {
       list: false,
       listProfile: false,
       dislike: false,
       party: false,
-      userApi: false,
     }
     socket.on('pong', () => {
       socket.isAlive = true
@@ -245,7 +243,6 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
     socket.remoteQueueListProfile = msg2call.createQueueRemote('listProfile')
     socket.remoteQueueDislike = msg2call.createQueueRemote('dislike')
     socket.remoteQueueParty = msg2call.createQueueRemote('party')
-    socket.remoteQueueUserApi = msg2call.createQueueRemote('userApi')
     socket.addEventListener('message', ({ data }) => {
       if (typeof data != 'string') return
       void decryptMsg(socket.keyInfo, data).then((data) => {

@@ -1,5 +1,5 @@
 /* eslint-disable no-var */
-import { type ListEventType, type DislikeEventType, type PartyEventType, type UserApiEventType } from '@/event'
+import { type ListEventType, type DislikeEventType, type PartyEventType } from '@/event'
 
 declare global {
   interface Lx {
@@ -14,7 +14,6 @@ declare global {
   var event_list: ListEventType
   var event_dislike: DislikeEventType
   var event_party: PartyEventType
-  var event_userApi: UserApiEventType
 
 }
 

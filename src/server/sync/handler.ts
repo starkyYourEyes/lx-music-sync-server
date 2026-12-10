@@ -39,12 +39,6 @@ const handler: LX.Sync.ServerSyncHandlerActions<LX.Socket> = {
           socket.moduleReadys.party = false
           if (feature.party) await modules.party.sync(socket).catch(_ => _)
           break
-        case 'userApi':
-          if (feature.userApi == null) continue
-          beforeFeature.userApi = feature.userApi
-          socket.moduleReadys.userApi = false
-          if (feature.userApi) await modules.userApi.sync(socket).catch(_ => _)
-          break
       }
     }
   },

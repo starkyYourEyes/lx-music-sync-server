@@ -69,7 +69,6 @@ export const File = {
   dislikeDir: 'dislike',
   dislikeSnapshotDir: 'snapshot',
   dislikeSnapshotInfoJSON: 'snapshotInfo.json',
-  userApiJSON: 'userApi.json',
 } as const
 
 export const FeaturesList = [
@@ -77,5 +76,4 @@ export const FeaturesList = [
   'listProfile',
   'dislike',
   'party',
-  'userApi',
 ] as const

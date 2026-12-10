@@ -22,7 +22,7 @@
 | 默认分组 | 界面推导的默认值不覆盖另一设备的显式选择 |
 | 本机账号管理字段 | `managed`、`provider`、`kind`、`accountKey` 等保留在原设备 |
 
-平台账号的云歌单目录、账号登录凭据、播放历史、统计和分组折叠状态不在本次范围。服务中的 `userApi` 仍为 v1，当前两端要求 v2，因此本次不会恢复音源同步。
+平台账号的云歌单目录、账号登录凭据、播放历史、统计和分组折叠状态不在本次范围。
 
 ## 合并、保存和兼容
 
@@ -41,7 +41,6 @@
 ```powershell
 # 独立服务
 npm run test:profiles
-node -r ts-node/register -r tsconfig-paths/register tests/userApiSync.test.ts
 npm run build
 
 # 桌面项目

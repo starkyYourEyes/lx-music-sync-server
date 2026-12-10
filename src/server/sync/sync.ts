@@ -37,12 +37,6 @@ export const sync = async(socket: LX.Socket) => {
           await modules.party.sync(socket).catch(_ => _)
         }
         break
-      case 'userApi':
-        if (enabledFeatures.userApi) {
-          socket.feature.userApi = enabledFeatures.userApi
-          await modules.userApi.sync(socket).catch(_ => _)
-        }
-        break
     }
     if (disconnected) throw new Error('disconnected')
   }

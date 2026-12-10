@@ -138,8 +138,8 @@ test('negotiation and capability changes synchronize lists before profiles and s
   } }
   const peer = socket('alice', 'negotiation')
   let supported: Record<string, unknown> = { list: {}, listProfile: {} }
-  peer.remote = { getEnabledFeatures: async(_type: string, versions: unknown) => {
-    assert.equal((versions as any).listProfile, 1)
+  peer.remote = { getEnabledFeatures: async(_type: string, versions: LX.Sync.SupportedFeatures) => {
+    assert.deepEqual(versions, { list: 1, listProfile: 1, dislike: 1, party: 1 })
     return supported
   }, finished: async() => { calls.push('finished') } }
   try {
@@ -192,7 +192,7 @@ test.describe('playlist profiles with the default configuration', () => {
   test.before(() => { global.lx.config = { ...defaultConfig, users: configured.users } })
   test.after(() => { global.lx.config = configured })
 
-  test('advertises only the other four features and ignores a client enabling profiles', async t => {
+  test('advertises list, dislike and party and ignores a client enabling profiles', async t => {
     const { modules, sync } = require('../src/server/sync')
     const list = modules.list
     modules.list = { ...list, sync: async(socket: LX.Socket) => { socket.moduleReadys.list = true } }
@@ -216,7 +216,7 @@ test.describe('playlist profiles with the default configuration', () => {
       finished: async() => { finished = true },
     }
     await sync(peer)
-    assert.deepEqual(advertised, { list: 1, dislike: 1, party: 1, userApi: 1 })
+    assert.deepEqual(advertised, { list: 1, dislike: 1, party: 1 })
     assert.equal(peer.moduleReadys.list, true)
     assert.equal(profileReads, 0)
     assert.equal(peer.feature.listProfile, false)

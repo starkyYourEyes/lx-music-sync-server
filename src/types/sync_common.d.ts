@@ -39,11 +39,6 @@ declare namespace LX {
     }>
     type ServerSyncHandlerPartyActions<Socket> = WarpSyncHandlerActions<Socket, ServerSyncPartyActions>
 
-    type ServerSyncUserApiActions = WarpPromiseRecord<{
-      onUserApiSyncAction: (action: LX.Sync.UserApi.ActionList) => void
-    }>
-    type ServerSyncHandlerUserApiActions<Socket> = WarpSyncHandlerActions<Socket, ServerSyncUserApiActions>
-
     type ClientSyncActions = WarpPromiseRecord<{
       getEnabledFeatures: (serverType: ServerType, supportedFeatures: SupportedFeatures) => EnabledFeatures
       finished: () => void
@@ -76,15 +71,6 @@ declare namespace LX {
       party_sync_finished: () => void
     }>
     type ClientSyncHandlerPartyActions<Socket> = WarpSyncHandlerActions<Socket, ClientSyncPartyActions>
-
-    type ClientSyncUserApiActions = WarpPromiseRecord<{
-      onUserApiSyncAction: (action: LX.Sync.UserApi.ActionList) => void
-      user_api_sync_get_md5: () => string
-      user_api_sync_get_data: () => LX.Sync.UserApi.Data
-      user_api_sync_set_data: (data: LX.Sync.UserApi.Data) => void
-      user_api_sync_finished: () => void
-    }>
-    type ClientSyncHandlerUserApiActions<Socket> = WarpSyncHandlerActions<Socket, ClientSyncUserApiActions>
   }
 }
 

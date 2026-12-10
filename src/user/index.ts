@@ -3,7 +3,6 @@ import { ProfileStore } from '@/modules/listProfile/store'
 import {
   ListManage,
   DislikeManage,
-  UserApiManage,
 } from '@/modules'
 
 export interface UserSpace {
@@ -11,7 +10,6 @@ export interface UserSpace {
   listManage: ListManage
   profileStore: ProfileStore
   dislikeManage: DislikeManage
-  userApiManage: UserApiManage
   getDecices: () => Promise<LX.Sync.KeyInfo[]>
   removeDevice: (clientId: string) => Promise<void>
 }
@@ -42,13 +40,11 @@ export const getUserSpace = (userName: string) => {
     const listManage = new ListManage(dataManage)
     const profileStore = new ProfileStore(dataManage.userDir)
     const dislikeManage = new DislikeManage(dataManage)
-    const userApiManage = new UserApiManage(dataManage)
     users.set(userName, user = {
       dataManage,
       listManage,
       profileStore,
       dislikeManage,
-      userApiManage,
       async getDecices() {
         return this.dataManage.getAllClientKeyInfo()
       },
