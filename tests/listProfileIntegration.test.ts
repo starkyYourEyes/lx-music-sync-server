@@ -96,9 +96,10 @@ test('real desktop and mobile clients exchange through server, list:1 and persis
     }, list_sync_get_md5: async() => '', onListSyncAction: async(_peer, action) => { applyList(lists, action) } }, timeout: 3000, onCallBeforeParams: args => [peer, ...args], sendMessage: value => { void serverRpc.message(clone(value)) } }
     peerRpc = modern ? createSyncRpc({ ...options, wireProtocol: 'legacy' }) : createMsg2call(options)
     socket.remoteQueueListProfile = serverRpc.createQueueRemote('listProfile')
-    socket.remoteQueueList = serverRpc.createQueueRemote('list')
+    socket.remoteQueueList = require('../src/modules/list/sync/queue').trackListQueue(socket, serverRpc.createQueueRemote('list'))
     peer.remoteQueueListProfile = peerRpc.createQueueRemote('listProfile')
     const link = { socket, peer, async action(action) { applyList(lists, action); await peerRpc.createQueueRemote('list').onListSyncAction(action) }, async close() { socket.close(); peer.moduleReadys.listProfile = false; peerClosers.forEach(fn => fn()); clients.delete(socket); await new Promise(resolve => setTimeout(resolve, 30)); serverRpc.destroy(); peerRpc.destroy() } }
+    user.dataManage.saveClientKeyInfo({ clientId: id, deviceName: id })
     clients.add(socket)
     links.push(link)
     await server.sync(socket)

@@ -2,11 +2,18 @@
 /* eslint-disable @typescript-eslint/no-var-requires, @typescript-eslint/require-array-sort-compare */
 const { normalizeProfile, isRecord } = require('./profile')
 const fields = ['description', 'coverUrl', 'group', 'createdAt']
+const maxIds = 10000
+class SnapshotSizeError extends Error {}
 const safeId = id => typeof id == 'string' && id.length > 0 && id.length <= 256 && !['__proto__', 'prototype', 'constructor'].includes(id)
+const checkSnapshotSize = value => {
+  if (JSON.stringify(value).length > 8 * 1024 * 1024) throw new SnapshotSizeError('Playlist profile snapshot exceeds size limits')
+}
 const normalizeSnapshot = value => {
   if (!isRecord(value) || value.version !== 1 || !isRecord(value.profiles) || !Array.isArray(value.listIds)) throw new Error('Invalid playlist profile snapshot')
   const ids = Object.keys(value.profiles)
-  if (ids.length > 10000 || value.listIds.length > 10000 || ![...ids, ...value.listIds].every(safeId) || JSON.stringify(value).length > 8 * 1024 * 1024) throw new Error('Playlist profile snapshot exceeds limits')
+  if (ids.length > maxIds || value.listIds.length > maxIds) throw new SnapshotSizeError('Playlist profile snapshot exceeds item limits')
+  if (![...ids, ...value.listIds].every(safeId)) throw new Error('Playlist profile snapshot exceeds limits')
+  checkSnapshotSize(value)
   return {
     version: 1,
     listIds: [...new Set(value.listIds)].sort(),
@@ -16,7 +23,7 @@ const normalizeSnapshot = value => {
     }).filter(([, profile]) => Object.keys(profile).length)),
   }
 }
-const mergeSnapshots = (localInput, remoteInput, baseInput, mode = 'merge_local_remote') => {
+const mergeSnapshots = (localInput, remoteInput, baseInput, mode = 'merge_local_remote', listIds) => {
   const local = normalizeSnapshot(localInput)
   const remote = normalizeSnapshot(remoteInput)
   const base = baseInput ? normalizeSnapshot(baseInput) : { listIds: [], profiles: {} }
@@ -44,16 +51,16 @@ const mergeSnapshots = (localInput, remoteInput, baseInput, mode = 'merge_local_
     }
     if (Object.keys(profile).length) profiles[id] = profile
   }
-  return normalizeSnapshot({ version: 1, profiles, listIds: [...liveIds] })
+  return normalizeSnapshot({ version: 1, profiles, listIds: listIds ?? [...liveIds] })
 }
 const snapshotsEqual = (a, b) => JSON.stringify(normalizeSnapshot(a)) == JSON.stringify(normalizeSnapshot(b))
-const rebaseSnapshot = (current, incoming, base) => {
-  const next = mergeSnapshots(current, incoming, base)
+const rebaseSnapshot = (current, incoming, base, listIds) => {
+  const next = mergeSnapshots(current, incoming, base, 'merge_local_remote', listIds)
   // A missing profile in an acknowledged proposal is a deletion only after
   // its list has gone on both sides. Unknown, not-yet-arrived lists survive.
-  const liveIds = new Set(next.listIds)
+  const liveIds = new Set([...current.listIds, ...incoming.listIds])
   next.profiles = Object.fromEntries(Object.entries(next.profiles).filter(([id]) =>
     liveIds.has(id) || !Object.hasOwn(base.profiles, id) || Object.hasOwn(incoming.profiles, id)))
   return next
 }
-module.exports = { normalizeSnapshot, mergeSnapshots, snapshotsEqual, rebaseSnapshot }
+module.exports = { maxIds, safeId, checkSnapshotSize, SnapshotSizeError, normalizeSnapshot, mergeSnapshots, snapshotsEqual, rebaseSnapshot }

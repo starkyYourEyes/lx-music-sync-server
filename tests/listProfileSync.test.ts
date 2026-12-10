@@ -122,3 +122,122 @@ test('server snapshot rules match desktop and mobile peers', { skip: !existsSync
     assert.deepEqual(server.mergeSnapshots(left, right, base, mode), mobile.mergeSnapshots(left, right, base, mode))
   }
 })
+
+test('invalid v1 files are preserved and a new store accepts device metadata', async t => {
+  const { ProfileStore } = require('../src/modules/listProfile/store')
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'lx-corrupt-'))
+  t.after(async() => fs.rm(directory, { recursive: true, force: true }))
+  for (const [index, raw] of ['invalid json', '{"version":2}', '{"version":1,"clients":[],"deletedIds":[]}'].entries()) {
+    const dir = path.join(directory, String(index))
+    await fs.mkdir(dir)
+    const file = path.join(dir, 'listProfiles.v1.json')
+    await fs.writeFile(file, raw)
+    const store = new ProfileStore(dir)
+    assert.equal(await store.getShared('phone'), undefined)
+    const [backup] = await fs.readdir(dir)
+    assert.match(backup, /^listProfiles\.v1\.json\.corrupt-\d+$/)
+    assert.equal(await fs.readFile(path.join(dir, backup), 'utf8'), raw)
+    await store.apply(await store.getSnapshot(['one']), snapshot({ group: 'mine' }), ['one'])
+    assert.equal((await new ProfileStore(dir).getSnapshot(['one'])).profiles.one.group, 'mine')
+  }
+})
+
+test('server membership skips unsafe and excess IDs while retaining valid profiles', async t => {
+  const { ProfileStore } = require('../src/modules/listProfile/store')
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'lx-members-'))
+  t.after(async() => fs.rm(directory, { recursive: true, force: true }))
+  const store = new ProfileStore(directory)
+  const ids = ['default', 'love', 'one', '__proto__', 'constructor', 'prototype', 'x'.repeat(257), ...Array.from({ length: 10000 }, (_, i) => 'z' + i)]
+  const base = await store.getSnapshot(ids)
+  assert.equal(base.listIds.length, 10000)
+  assert.ok(base.listIds.every((id: string) => !['constructor', 'prototype', '__proto__'].includes(id) && id.length <= 256))
+  const excess = ids.find(id => id.startsWith('z') && !base.listIds.includes(id))!
+  const next = await store.apply(base, { version: 1, listIds: [], profiles: { one: { group: 'mine' }, [excess]: { group: 'external' } } }, ids)
+  assert.deepEqual(next.profiles, { one: { group: 'mine' } })
+})
+
+test('old v1 baselines are readable and unreferenced tombstones cannot revive on stale replay', async t => {
+  const { ProfileStore } = require('../src/modules/listProfile/store')
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'lx-retire-'))
+  t.after(async() => fs.rm(directory, { recursive: true, force: true }))
+  const file = path.join(directory, 'listProfiles.v1.json')
+  const base = snapshot({ group: 'external' })
+  const orphan = snapshot({ group: 'mine' }, [])
+  const empty = { version: 1, profiles: {}, listIds: [] }
+  await fs.writeFile(file, JSON.stringify({ version: 1, snapshot: empty, deletedIds: ['one'], clients: {
+    membership: { mode: 'merge_remote_local', snapshot: base },
+    metadataOnly: { mode: 'merge_local_remote', snapshot: orphan },
+  } }))
+  let store = new ProfileStore(directory)
+  const saved = async() => JSON.parse(await fs.readFile(file, 'utf8'))
+  assert.deepEqual((await store.getShared('membership')).snapshot, base)
+  await store.acknowledge('membership', empty, 'merge_remote_local')
+  assert.deepEqual((await saved()).deletedIds, ['one'])
+  await store.removeDevice('metadataOnly')
+  assert.deepEqual((await saved()).deletedIds, [])
+  store = new ProfileStore(directory)
+  for (const stale of [base, orphan]) assert.deepEqual((await store.apply(empty, stale, [])).profiles, {})
+  assert.deepEqual((await store.apply(empty, orphan, ['one'])).profiles, { one: { group: 'mine' } })
+})
+
+test('an oversized persisted snapshot stays in place and does not reset baselines', async t => {
+  const { ProfileStore } = require('../src/modules/listProfile/store')
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'lx-size-'))
+  t.after(async() => fs.rm(directory, { recursive: true, force: true }))
+  const file = path.join(directory, 'listProfiles.v1.json')
+  const raw = JSON.stringify({ version: 1, clients: {}, deletedIds: [], snapshot: snapshot({ description: 'x'.repeat(8 * 1024 * 1024) }) })
+  await fs.writeFile(file, raw)
+  await assert.rejects(new ProfileStore(directory).getSnapshot(['one']), /limit/)
+  assert.deepEqual(await fs.readdir(directory), ['listProfiles.v1.json'])
+  assert.equal(await fs.readFile(file, 'utf8'), raw)
+})
+
+test('unchanged reads, proposals and confirmations leave the committed file untouched', async t => {
+  const { ProfileStore } = require('../src/modules/listProfile/store')
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'lx-noop-'))
+  t.after(async() => fs.rm(directory, { recursive: true, force: true }))
+  const store = new ProfileStore(directory)
+  const base = await store.getSnapshot(['one'])
+  const saved = await store.apply(base, snapshot({ description: 'saved' }), ['one'])
+  await store.acknowledge('phone', saved, 'merge_local_remote')
+  const file = path.join(directory, 'listProfiles.v1.json')
+  const original = await fs.open(file, 'r')
+  try {
+    const detached = await store.getShared('phone')
+    detached.snapshot.profiles.one.description = 'mutated result'
+    const local = await store.getSnapshot(['one'])
+    local.listIds.length = 0
+    assert.deepEqual(await store.apply(saved, saved, ['one']), saved)
+    await store.acknowledge('phone', saved, 'merge_local_remote')
+    assert.equal((await store.getShared('phone')).snapshot.profiles.one.description, 'saved')
+    assert.equal((await fs.stat(file)).ino, (await original.stat()).ino)
+  } finally { await original.close() }
+})
+
+test('repeated deletion notifications after collection do not rewrite the store', async t => {
+  const { ProfileStore } = require('../src/modules/listProfile/store')
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'lx-repeat-delete-'))
+  t.after(async() => fs.rm(directory, { recursive: true, force: true }))
+  const store = new ProfileStore(directory)
+  await store.getSnapshot(['one'])
+  await store.reconcile([], ['one'])
+  const file = path.join(directory, 'listProfiles.v1.json')
+  const original = await fs.open(file, 'r')
+  try {
+    await store.reconcile([], ['one'])
+    assert.equal((await fs.stat(file)).ino, (await original.stat()).ino)
+  } finally { await original.close() }
+})
+
+test('a full server membership can receive profile data ahead of a new list', async t => {
+  const { ProfileStore } = require('../src/modules/listProfile/store')
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'lx-member-limit-'))
+  t.after(async() => fs.rm(directory, { recursive: true, force: true }))
+  const store = new ProfileStore(directory)
+  const ids = Array.from({ length: 10000 }, (_, index) => 'list-' + index)
+  const base = await store.getSnapshot(ids)
+  const peer = { version: 1, listIds: ['future'], profiles: { future: { group: 'mine' } } }
+  const accepted = await store.apply(base, peer, ids)
+  assert.deepEqual(accepted.listIds, base.listIds)
+  assert.deepEqual(accepted.profiles, peer.profiles)
+})

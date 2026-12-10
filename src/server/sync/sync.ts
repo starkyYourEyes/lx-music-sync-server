@@ -7,10 +7,12 @@ export const sync = async(socket: LX.Socket) => {
   socket.onClose(() => {
     disconnected = true
   })
+  if (modules.listProfile.isEnabled()) modules.listProfile.watchConnection(socket)
   const supportedFeatures = getAdvertisedFeatures()
   const enabledFeatures = await socket.remote.getEnabledFeatures('server', supportedFeatures)
 
   if (disconnected) throw new Error('disconnected')
+  if (supportedFeatures.listProfile && enabledFeatures.listProfile) socket.feature.listProfile = enabledFeatures.listProfile
   for (const moduleName of FeaturesList) {
     switch (moduleName) {
       case 'list':
@@ -21,8 +23,7 @@ export const sync = async(socket: LX.Socket) => {
         break
       case 'listProfile':
         if (supportedFeatures.listProfile && enabledFeatures.listProfile && socket.moduleReadys.list) {
-          socket.feature.listProfile = enabledFeatures.listProfile
-          await modules.listProfile.sync(socket)
+          await modules.listProfile.sync(socket).catch(error => modules.listProfile.pause(socket, error))
         }
         break
       case 'dislike':

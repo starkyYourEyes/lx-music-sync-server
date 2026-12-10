@@ -2,7 +2,7 @@
 import { SYNC_CLOSE_CODE, TRANS_MODE } from '@/constants'
 import { getUserSpace, getUserConfig } from '@/user'
 import { buildUserListInfoFull } from '../utils'
-import { notifyListChanged } from '../../listProfile'
+import { notifyListChanged, rememberMode } from '../../listProfile'
 // import { LIST_IDS } from '@common/constants'
 
 // type ListInfoType = LX.List.UserListInfoFull | LX.List.MyDefaultListInfoFull | LX.List.MyLoveListInfoFull
@@ -42,7 +42,7 @@ const finishedSync = async(socket: LX.Socket) => {
 
 
 const setLocalList = async(socket: LX.Socket, listData: LX.Sync.List.ListData) => {
-  await global.event_list.list_data_overwrite(socket.userInfo.name, listData, true)
+  await global.event_list.list_data_overwrite(socket.userInfo.name, listData, true, socket)
   const userSpace = getUserSpace(socket.userInfo.name)
   return userSpace.listManage.createSnapshot()
 }
@@ -182,7 +182,7 @@ const handleMergeListData = async(socket: LX.Socket): Promise<[LX.Sync.List.List
   const mode: LX.Sync.List.SyncMode = await getSyncMode(socket)
 
   if (mode == 'cancel') throw new Error('cancel')
-  socket.profileSyncMode = mode
+  await rememberMode(socket, mode)
   const [remoteListData, localListData] = await Promise.all([getRemoteListData(socket), getLocalListData(socket)])
   console.log('handleMergeListData', 'remoteListData, localListData')
   let listData: LX.Sync.List.ListData

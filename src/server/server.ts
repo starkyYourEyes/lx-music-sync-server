@@ -6,6 +6,7 @@ import { getAddress, sendStatus, decryptMsg, encryptMsg } from '@/utils/tools'
 import { accessLog, startupLog, syncLog } from '@/utils/log4js'
 import { MAX_WS_PAYLOAD, SYNC_CLOSE_CODE, SYNC_CODE } from '@/constants'
 import { getUserSpace, releaseUserSpace, getUserName, getServerId } from '@/user'
+import { trackListQueue } from '@/modules/list/sync/queue'
 import { createMsg2call } from 'message2call'
 
 
@@ -239,7 +240,7 @@ const handleStartServer = async(port = 9527, ip = '127.0.0.1') => await new Prom
       },
     })
     socket.remote = msg2call.remote
-    socket.remoteQueueList = msg2call.createQueueRemote('list')
+    socket.remoteQueueList = trackListQueue(socket, msg2call.createQueueRemote('list'))
     socket.remoteQueueListProfile = msg2call.createQueueRemote('listProfile')
     socket.remoteQueueDislike = msg2call.createQueueRemote('dislike')
     socket.remoteQueueParty = msg2call.createQueueRemote('party')

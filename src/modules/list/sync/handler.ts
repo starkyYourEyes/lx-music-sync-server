@@ -12,17 +12,18 @@ import { notifyListChanged } from '../../listProfile'
 
 // type listAction = 'list:action'
 
-const handleListAction = async(userName: string, { action, data }: LX.Sync.List.ActionList) => {
+const handleListAction = async(socket: LX.Socket, { action, data }: LX.Sync.List.ActionList) => {
+  const userName = socket.userInfo.name
   console.log('handleListAction', userName, action)
   switch (action) {
     case 'list_data_overwrite':
-      await global.event_list.list_data_overwrite(userName, data, true)
+      await global.event_list.list_data_overwrite(userName, data, true, socket)
       break
     case 'list_create':
-      await global.event_list.list_create(userName, data.position, data.listInfos, true)
+      await global.event_list.list_create(userName, data.position, data.listInfos, true, socket)
       break
     case 'list_remove':
-      await global.event_list.list_remove(userName, data, true)
+      await global.event_list.list_remove(userName, data, true, socket)
       break
     case 'list_update':
       await global.event_list.list_update(userName, data, true)
@@ -172,7 +173,7 @@ const handleListAction = async(userName: string, { action, data }: LX.Sync.List.
 //   socket.onRemoteEvent('list:sync:action', (action) => {
 //     if (!socket.isReady) return
 //     // console.log(msg)
-//     void handleListAction(socket.userInfo.name, action).then(key => {
+//     void handleListAction(socket, action).then(key => {
 //       if (!key) return
 //       console.log(key)
 //       userSpace.dataManage.updateDeviceSnapshotKey(socket.keyInfo, key)
@@ -195,17 +196,18 @@ const handleListAction = async(userName: string, { action, data }: LX.Sync.List.
 const handler: LX.Sync.ServerSyncHandlerListActions<LX.Socket> = {
   async onListSyncAction(socket, action) {
     if (!socket.moduleReadys?.list) return
-    const key = await handleListAction(socket.userInfo.name, action)
+    const key = await handleListAction(socket, action)
     console.log(key)
     const userSpace = getUserSpace(socket.userInfo.name)
     await userSpace.listManage.updateDeviceSnapshotKey(socket.keyInfo.clientId, key)
-    notifyListChanged(socket)
+    const membershipChanged = action.action == 'list_create' || action.action == 'list_remove' || action.action == 'list_data_overwrite'
+    if (membershipChanged) notifyListChanged(socket)
     const currentUserName = socket.userInfo.name
     const currentId = socket.keyInfo.clientId
     socket.broadcast((client) => {
       if (client.keyInfo.clientId == currentId || !client.moduleReadys?.list || client.userInfo.name != currentUserName) return
       void client.remoteQueueList.onListSyncAction(action).then(async() => {
-        notifyListChanged(client)
+        if (membershipChanged) notifyListChanged(client)
         return userSpace.listManage.updateDeviceSnapshotKey(client.keyInfo.clientId, key)
       }).catch(err => {
       // TODO send status

@@ -10,6 +10,7 @@ const handler: LX.Sync.ServerSyncHandlerActions<LX.Socket> = {
     const beforeFeature = socket.feature
     const listProfileEnabled = modules.listProfile.isEnabled()
 
+    if (listProfileEnabled && feature.listProfile != null) beforeFeature.listProfile = feature.listProfile
     if (feature.list != null) {
       if (listProfileEnabled) modules.listProfile.stop(socket)
       beforeFeature.list = feature.list
@@ -17,9 +18,8 @@ const handler: LX.Sync.ServerSyncHandlerActions<LX.Socket> = {
       if (feature.list) await modules.list.sync(socket).catch(_ => _)
     }
     if (listProfileEnabled && (feature.listProfile != null || feature.list != null)) {
-      if (feature.listProfile != null) beforeFeature.listProfile = feature.listProfile
       modules.listProfile.stop(socket)
-      if (beforeFeature.listProfile && socket.moduleReadys.list) await modules.listProfile.sync(socket)
+      if (beforeFeature.listProfile && socket.moduleReadys.list) await modules.listProfile.sync(socket).catch(error => modules.listProfile.pause(socket, error))
     }
 
     for (const name of FeaturesList) {

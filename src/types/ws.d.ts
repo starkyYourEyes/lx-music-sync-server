@@ -8,6 +8,7 @@ declare global {
       keyInfo: LX.Sync.KeyInfo
       userInfo: LX.UserConfig
       feature: LX.Sync.EnabledFeatures
+      profilePaused?: boolean
       profileSyncMode?: LX.Sync.List.SyncMode
       moduleReadys: {
         list: boolean
