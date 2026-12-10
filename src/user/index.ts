@@ -1,13 +1,17 @@
 import { UserDataManage } from './data'
+import { ProfileStore } from '@/modules/listProfile/store'
 import {
   ListManage,
   DislikeManage,
+  UserApiManage,
 } from '@/modules'
 
 export interface UserSpace {
   dataManage: UserDataManage
   listManage: ListManage
+  profileStore: ProfileStore
   dislikeManage: DislikeManage
+  userApiManage: UserApiManage
   getDecices: () => Promise<LX.Sync.KeyInfo[]>
   removeDevice: (clientId: string) => Promise<void>
 }
@@ -36,15 +40,20 @@ export const getUserSpace = (userName: string) => {
     console.log('new user data manage:', userName)
     const dataManage = new UserDataManage(userName)
     const listManage = new ListManage(dataManage)
+    const profileStore = new ProfileStore(dataManage.userDir)
     const dislikeManage = new DislikeManage(dataManage)
+    const userApiManage = new UserApiManage(dataManage)
     users.set(userName, user = {
       dataManage,
       listManage,
+      profileStore,
       dislikeManage,
+      userApiManage,
       async getDecices() {
         return this.dataManage.getAllClientKeyInfo()
       },
       async removeDevice(clientId) {
+        await profileStore.removeDevice(clientId)
         await listManage.removeDevice(clientId)
         await dataManage.removeClientKeyInfo(clientId)
       },

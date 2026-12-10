@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "build": "rimraf server && tsc --project tsconfig.json && tsc-alias -p tsconfig.json",
+    "test:profiles": "node -r ts-node/register -r tsconfig-paths/register --test tests/listProfileSync.test.ts tests/listProfileSession.test.ts tests/listProfileIntegration.test.ts",
     "start": "node ./index.js",
     "dev": "nodemon",
     "prd": "pm2 start ecosystem.config.js --env production",

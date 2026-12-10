@@ -9,12 +9,42 @@ const handler: LX.Sync.ServerSyncHandlerActions<LX.Socket> = {
     // const userSpace = getUserSpace(socket.userInfo.name)
     const beforeFeature = socket.feature
 
+    if (feature.list != null) {
+      modules.listProfile.stop(socket)
+      beforeFeature.list = feature.list
+      socket.moduleReadys.list = false
+      if (feature.list) await modules.list.sync(socket).catch(_ => _)
+    }
+    if (feature.listProfile != null) beforeFeature.listProfile = feature.listProfile
+    if (feature.listProfile != null || feature.list != null) {
+      modules.listProfile.stop(socket)
+      if (beforeFeature.listProfile && socket.moduleReadys.list) await modules.listProfile.sync(socket)
+    }
+
     for (const name of FeaturesList) {
-      const newStatus = feature[name]
-      if (newStatus == null) continue
-      beforeFeature[name] = feature[name]
-      socket.moduleReadys[name] = false
-      if (feature[name]) await modules[name].sync(socket).catch(_ => _)
+      switch (name) {
+        case 'list':
+        case 'listProfile':
+          break
+        case 'dislike':
+          if (feature.dislike == null) continue
+          beforeFeature.dislike = feature.dislike
+          socket.moduleReadys.dislike = false
+          if (feature.dislike) await modules.dislike.sync(socket).catch(_ => _)
+          break
+        case 'party':
+          if (feature.party == null) continue
+          beforeFeature.party = feature.party
+          socket.moduleReadys.party = false
+          if (feature.party) await modules.party.sync(socket).catch(_ => _)
+          break
+        case 'userApi':
+          if (feature.userApi == null) continue
+          beforeFeature.userApi = feature.userApi
+          socket.moduleReadys.userApi = false
+          if (feature.userApi) await modules.userApi.sync(socket).catch(_ => _)
+          break
+      }
     }
   },
 }

@@ -4,6 +4,7 @@
 // import { SYNC_CLOSE_CODE } from '@/constants'
 import { SYNC_CLOSE_CODE } from '@/constants'
 import { getUserSpace } from '@/user'
+import { notifyListChanged } from '../../listProfile'
 // import { encryptMsg } from '@/utils/tools'
 
 // let wss: LX.SocketServer | null
@@ -198,11 +199,13 @@ const handler: LX.Sync.ServerSyncHandlerListActions<LX.Socket> = {
     console.log(key)
     const userSpace = getUserSpace(socket.userInfo.name)
     await userSpace.listManage.updateDeviceSnapshotKey(socket.keyInfo.clientId, key)
+    notifyListChanged(socket)
     const currentUserName = socket.userInfo.name
     const currentId = socket.keyInfo.clientId
     socket.broadcast((client) => {
       if (client.keyInfo.clientId == currentId || !client.moduleReadys?.list || client.userInfo.name != currentUserName) return
       void client.remoteQueueList.onListSyncAction(action).then(async() => {
+        notifyListChanged(client)
         return userSpace.listManage.updateDeviceSnapshotKey(client.keyInfo.clientId, key)
       }).catch(err => {
       // TODO send status

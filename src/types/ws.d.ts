@@ -8,9 +8,13 @@ declare global {
       keyInfo: LX.Sync.KeyInfo
       userInfo: LX.UserConfig
       feature: LX.Sync.EnabledFeatures
+      profileSyncMode?: LX.Sync.List.SyncMode
       moduleReadys: {
         list: boolean
+        listProfile: boolean
         dislike: boolean
+        party: boolean
+        userApi: boolean
       }
 
       onClose: (handler: (err: Error) => (void | Promise<void>)) => () => void
@@ -18,7 +22,10 @@ declare global {
 
       remote: LX.Sync.ClientSyncActions
       remoteQueueList: LX.Sync.ClientSyncListActions
+      remoteQueueListProfile: LX.Sync.ClientSyncListProfileActions
       remoteQueueDislike: LX.Sync.ClientSyncDislikeActions
+      remoteQueueParty: LX.Sync.ClientSyncPartyActions
+      remoteQueueUserApi: LX.Sync.ClientSyncUserApiActions
     }
     type SocketServer = WS.Server<Socket>
   }

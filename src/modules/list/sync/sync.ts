@@ -2,6 +2,7 @@
 import { SYNC_CLOSE_CODE, TRANS_MODE } from '@/constants'
 import { getUserSpace, getUserConfig } from '@/user'
 import { buildUserListInfoFull } from '../utils'
+import { notifyListChanged } from '../../listProfile'
 // import { LIST_IDS } from '@common/constants'
 
 // type ListInfoType = LX.List.UserListInfoFull | LX.List.MyDefaultListInfoFull | LX.List.MyLoveListInfoFull
@@ -53,6 +54,7 @@ const overwriteRemoteListData = async(socket: LX.Socket, listData: LX.Sync.List.
   socket.broadcast((client) => {
     if (excludeIds.includes(client.keyInfo.clientId) || client.userInfo?.name != socket.userInfo.name || !client.moduleReadys?.list) return
     tasks.push(client.remoteQueueList.onListSyncAction(action).then(async() => {
+      notifyListChanged(client)
       return userSpace.listManage.updateDeviceSnapshotKey(client.keyInfo.clientId, key)
     }).catch(err => {
       // TODO send status
@@ -180,6 +182,7 @@ const handleMergeListData = async(socket: LX.Socket): Promise<[LX.Sync.List.List
   const mode: LX.Sync.List.SyncMode = await getSyncMode(socket)
 
   if (mode == 'cancel') throw new Error('cancel')
+  socket.profileSyncMode = mode
   const [remoteListData, localListData] = await Promise.all([getRemoteListData(socket), getLocalListData(socket)])
   console.log('handleMergeListData', 'remoteListData, localListData')
   let listData: LX.Sync.List.ListData

@@ -4,6 +4,7 @@ import { type SnapshotDataManage } from './snapshotDataManage'
 
 export class ListDataManage {
   snapshotDataManage: SnapshotDataManage
+  private readonly ready: Promise<void>
   userLists: LX.List.UserListInfo[] = []
   allMusicList = new Map<string, LX.Music.MusicInfo[]>()
 
@@ -11,7 +12,7 @@ export class ListDataManage {
     this.snapshotDataManage = snapshotDataManage
 
     let listData: LX.Sync.List.ListData | null
-    void this.snapshotDataManage.getSnapshotInfo().then(async(snapshotInfo) => {
+    this.ready = this.snapshotDataManage.getSnapshotInfo().then(async(snapshotInfo) => {
       if (snapshotInfo.latest) listData = await this.snapshotDataManage.getSnapshot(snapshotInfo.latest)
       if (!listData) listData = { defaultList: [], loveList: [], userList: [] }
       this.allMusicList.set(LIST_IDS.DEFAULT, listData.defaultList)
@@ -24,6 +25,7 @@ export class ListDataManage {
   }
 
   getListData = async(): Promise<LX.Sync.List.ListData> => {
+    await this.ready
     return {
       defaultList: this.allMusicList.get(LIST_IDS.DEFAULT) ?? [],
       loveList: this.allMusicList.get(LIST_IDS.LOVE) ?? [],
@@ -117,6 +119,7 @@ export class ListDataManage {
 
 
   listDataOverwrite = async({ defaultList, loveList, userList, tempList }: MakeOptional<LX.List.ListDataFull, 'tempList'>): Promise<string[]> => {
+    await this.ready
     const updatedListIds: string[] = []
     const newUserIds: string[] = []
     const newUserListInfos = userList.map(({ list, ...listInfo }) => {
@@ -156,6 +159,7 @@ export class ListDataManage {
     position: number
     locationUpdateTime: number | null
   }) => {
+    await this.ready
     if (this.userLists.some(item => item.id == id)) return
     const newList: LX.List.UserListInfo = {
       name,
@@ -168,6 +172,7 @@ export class ListDataManage {
   }
 
   userListsRemove = async(ids: string[]) => {
+    await this.ready
     const changedIds = []
     for (const id of ids) {
       this.removeUserList(id)
@@ -182,12 +187,14 @@ export class ListDataManage {
   }
 
   userListsUpdate = async(listInfos: LX.List.UserListInfo[]) => {
+    await this.ready
     for (const info of listInfos) {
       this.updateList(info)
     }
   }
 
   userListsUpdatePosition = async(position: number, ids: string[]) => {
+    await this.ready
     const newUserLists = [...this.userLists]
 
     // console.log(position, ids)
@@ -215,16 +222,19 @@ export class ListDataManage {
    * @param listId
    */
   getListMusics = async(listId: string): Promise<LX.Music.MusicInfo[]> => {
+    await this.ready
     if (!listId || !this.allMusicList.has(listId)) return []
     return this.allMusicList.get(listId) as LX.Music.MusicInfo[]
   }
 
   listMusicOverwrite = async(listId: string, musicInfos: LX.Music.MusicInfo[]): Promise<string[]> => {
+    await this.ready
     this.setMusicList(listId, musicInfos)
     return [listId]
   }
 
   listMusicAdd = async(id: string, musicInfos: LX.Music.MusicInfo[], addMusicLocationType: LX.AddMusicLocationType): Promise<string[]> => {
+    await this.ready
     const targetList = await this.getListMusics(id)
 
     const listSet = new Set<string>()
@@ -250,6 +260,7 @@ export class ListDataManage {
   }
 
   listMusicRemove = async(listId: string, ids: string[]): Promise<string[]> => {
+    await this.ready
     let targetList = await this.getListMusics(listId)
 
     const listSet = new Set<string>()
@@ -263,6 +274,7 @@ export class ListDataManage {
   }
 
   listMusicMove = async(fromId: string, toId: string, musicInfos: LX.Music.MusicInfo[], addMusicLocationType: LX.AddMusicLocationType): Promise<string[]> => {
+    await this.ready
     return [
       ...await this.listMusicRemove(fromId, musicInfos.map(musicInfo => musicInfo.id)),
       ...await this.listMusicAdd(toId, musicInfos, addMusicLocationType),
@@ -270,6 +282,7 @@ export class ListDataManage {
   }
 
   listMusicUpdateInfo = async(musicInfos: LX.List.ListActionMusicUpdate): Promise<string[]> => {
+    await this.ready
     const updateListIds = new Set<string>()
     for (const { id, musicInfo } of musicInfos) {
       const targetList = await this.getListMusics(id)
@@ -293,6 +306,7 @@ export class ListDataManage {
 
 
   listMusicUpdatePosition = async(listId: string, position: number, ids: string[]): Promise<string[]> => {
+    await this.ready
     let targetList = await this.getListMusics(listId)
 
     // const infos = Array(ids.length)
@@ -326,6 +340,7 @@ export class ListDataManage {
 
 
   listMusicClear = async(ids: string[]): Promise<string[]> => {
+    await this.ready
     const changedIds: string[] = []
     for (const id of ids) {
       const list = await this.getListMusics(id)

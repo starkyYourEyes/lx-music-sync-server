@@ -19,6 +19,31 @@ declare namespace LX {
     }>
     type ServerSyncHandlerDislikeActions<Socket> = WarpSyncHandlerActions<Socket, ServerSyncDislikeActions>
 
+    type ServerSyncPartyActions = WarpPromiseRecord<{
+      party_room_resolve: (input: LX.Party.RoomResolveParams) => LX.Party.RoomSummary | null
+      party_room_create: (input: LX.Party.RoomCreateParams) => LX.Party.RoomSnapshot
+      party_room_join: (input: LX.Party.RoomJoinParams) => LX.Party.RoomSnapshot
+      party_room_leave: () => void
+      party_room_dismiss: () => void
+      party_room_get_current: () => LX.Party.RoomSnapshot | null
+      party_room_update: (input: LX.Party.RoomUpdateParams) => LX.Party.RoomSnapshot
+      party_room_transfer_owner: (targetClientId: string) => LX.Party.RoomSnapshot
+      party_member_update: (input: LX.Party.MemberUpdateParams) => LX.Party.RoomSnapshot
+      party_member_remove: (targetClientId: string) => LX.Party.RoomSnapshot
+      party_playback_update: (input: LX.Party.PlaybackUpdateParams) => LX.Party.RoomSnapshot
+      party_queue_set: (queue: LX.Party.QueueItemInput[]) => LX.Party.RoomSnapshot
+      party_queue_append: (queue: LX.Party.QueueItemInput[]) => LX.Party.RoomSnapshot
+      party_queue_remove: (ids: string[]) => LX.Party.RoomSnapshot
+      party_queue_move: (input: LX.Party.QueueMoveParams) => LX.Party.RoomSnapshot
+      party_ping: (input?: LX.Party.MemberPresenceUpdate) => LX.Party.RoomSnapshot | null
+    }>
+    type ServerSyncHandlerPartyActions<Socket> = WarpSyncHandlerActions<Socket, ServerSyncPartyActions>
+
+    type ServerSyncUserApiActions = WarpPromiseRecord<{
+      onUserApiSyncAction: (action: LX.Sync.UserApi.ActionList) => void
+    }>
+    type ServerSyncHandlerUserApiActions<Socket> = WarpSyncHandlerActions<Socket, ServerSyncUserApiActions>
+
     type ClientSyncActions = WarpPromiseRecord<{
       getEnabledFeatures: (serverType: ServerType, supportedFeatures: SupportedFeatures) => EnabledFeatures
       finished: () => void
@@ -44,6 +69,22 @@ declare namespace LX {
       dislike_sync_finished: () => void
     }>
     type ClientSyncHandlerDislikeActions<Socket> = WarpSyncHandlerActions<Socket, ClientSyncDislikeActions>
+
+    type ClientSyncPartyActions = WarpPromiseRecord<{
+      onPartySyncAction: (action: LX.Sync.Party.NotifyAction) => void
+      party_sync_set_room_state: (room: LX.Party.RoomSnapshot | null) => void
+      party_sync_finished: () => void
+    }>
+    type ClientSyncHandlerPartyActions<Socket> = WarpSyncHandlerActions<Socket, ClientSyncPartyActions>
+
+    type ClientSyncUserApiActions = WarpPromiseRecord<{
+      onUserApiSyncAction: (action: LX.Sync.UserApi.ActionList) => void
+      user_api_sync_get_md5: () => string
+      user_api_sync_get_data: () => LX.Sync.UserApi.Data
+      user_api_sync_set_data: (data: LX.Sync.UserApi.Data) => void
+      user_api_sync_finished: () => void
+    }>
+    type ClientSyncHandlerUserApiActions<Socket> = WarpSyncHandlerActions<Socket, ClientSyncUserApiActions>
   }
 }
 
