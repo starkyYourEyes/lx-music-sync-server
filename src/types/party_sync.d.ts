@@ -29,6 +29,8 @@ declare namespace LX {
       type NotifyAction = SyncAction<'party_room_state', {
         reason: SyncReason
         room: LX.Party.RoomSnapshot | null
+        /** room 为 null 时，离开的是哪个房间 */
+        roomId?: string
       }>
     }
   }

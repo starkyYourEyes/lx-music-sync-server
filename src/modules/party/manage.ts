@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomInt } from 'node:crypto'
 import { SYNC_CLOSE_CODE } from '@/constants'
 
 interface InternalRoom {
@@ -8,50 +8,87 @@ interface InternalRoom {
   ownerClientId: string
   password: string | null
   members: Map<string, LX.Party.Member>
-  playback: LX.Party.PlaybackState
+  playback: Omit<LX.Party.PlaybackState, 'nextIndex'>
+  /** 队列里接下来要放的位置，排在它前面的都放过或跳过了 */
+  queueCursor: number
   settings: Omit<LX.Party.RoomSettings, 'hasPassword'>
   createdAt: number
   updatedAt: number
+  revision: number
 }
 
-const ROOM_NAME_SUFFIX = "'s party room"
 const ROOM_CODE_LENGTH = 6
 const ROOM_ID_LENGTH = 16
+const QUEUE_ITEM_ID_LENGTH = 10
 const ROOM_CODE_REGEX = /^[A-Z0-9]{4,12}$/
+/** 自动生成的房间号要念给别人听，不用容易混淆的 0/O、1/I */
+const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const MAX_NAME_LENGTH = 50
+const MAX_RATE = 16
 const MAX_MEMBERS_LIMIT = 32
 const MIN_MEMBERS_LIMIT = 2
+/** 每次变化都会把整个队列发给所有成员 */
+const MAX_QUEUE_LENGTH = 500
 const ROOM_RELEASE_DELAY = 5 * 60 * 1000
+/** 离线这么久以后，房主会换人，房间满员时位置会让给新成员 */
+const ABSENCE_LIMIT = 60 * 1000
+/** 第一台设备出声时报告的位置和房间差这么多，就是还没收到刚才的拖动，毫秒 */
+const MAX_START_GAP = 5_000
 
-const cloneMusicInfo = (musicInfo: LX.Music.MusicInfo | null): LX.Music.MusicInfo | null => {
-  return musicInfo == null ? null : JSON.parse(JSON.stringify(musicInfo)) as LX.Music.MusicInfo
+const parseMusicInfo = (musicInfo: LX.Music.MusicInfo): LX.Music.MusicInfo => {
+  if (!musicInfo || typeof musicInfo.id != 'string' || !musicInfo.id || typeof musicInfo.source != 'string' || !musicInfo.source) throw new Error('invalid music info')
+  return musicInfo
 }
 
-const cloneOperator = (operator: LX.Party.OperatorInfo | null): LX.Party.OperatorInfo | null => {
-  return operator == null ? null : { ...operator }
+const isSameMusic = (a: LX.Music.MusicInfo | null | undefined, b: LX.Music.MusicInfo | null | undefined) => {
+  return !!a && !!b && a.id === b.id && a.source === b.source
 }
 
-const randomString = (length: number) => randomBytes(length * 2)
-  .toString('base64')
-  .replace(/[+/=]/g, '')
-  .toUpperCase()
-  .slice(0, length)
+const randomString = (length: number) => Array.from({ length }, () => ROOM_CODE_CHARS[randomInt(ROOM_CODE_CHARS.length)]).join('')
 
 const normalizeRoomCode = (roomCode: string) => roomCode.trim().toUpperCase()
 
-const createOperator = (socket: LX.Socket): LX.Party.OperatorInfo => ({
-  clientId: socket.keyInfo.clientId,
-  userName: socket.userInfo.name,
-  deviceName: socket.keyInfo.deviceName,
-  displayName: socket.userInfo.name,
+const parseText = (text?: string | null) => {
+  if (text == null) return ''
+  if (typeof text != 'string') throw new Error('invalid text')
+  return text.trim()
+}
+const parseName = (name?: string) => parseText(name).slice(0, MAX_NAME_LENGTH)
+
+/** 西文名字和中文之间空一格 */
+const getDefaultRoomName = (ownerName: string) => `${ownerName}${/[!-~]$/.test(ownerName) ? ' ' : ''}的房间`
+
+const parseControlMode = (controlMode: LX.Party.RoomControlMode) => {
+  if (controlMode != 'host' && controlMode != 'all') throw new Error('invalid control mode')
+  return controlMode
+}
+
+const parseNumber = (value: number | null | undefined) => Number.isFinite(value) ? value as number : undefined
+/** 毫秒数，缺失或无效时为 undefined */
+const parseTime = (value: number | null | undefined) => {
+  const time = parseNumber(value)
+  return time === undefined ? undefined : Math.max(0, Math.trunc(time))
+}
+const parseRate = (value?: number) => {
+  const rate = parseNumber(value)
+  return rate !== undefined && rate > 0 && rate <= MAX_RATE ? rate : undefined
+}
+
+const createOperator = ({ clientId, userName, deviceName, displayName }: LX.Party.Member): LX.Party.OperatorInfo => ({
+  clientId,
+  userName,
+  deviceName,
+  displayName,
 })
 
-const createMember = (socket: LX.Socket, displayName?: string): LX.Party.Member => {
+const createMember = (socket: LX.Socket, displayName: string): LX.Party.Member => {
   const now = Date.now()
   return {
     clientId: socket.keyInfo.clientId,
     userName: socket.userInfo.name,
     deviceName: socket.keyInfo.deviceName,
-    displayName: displayName?.trim() || socket.userInfo.name,
+    // 同一个账号的设备用户名都一样，设备名才分得清
+    displayName: displayName || socket.keyInfo.deviceName || socket.userInfo.name,
     isHost: false,
     isOnline: true,
     isReady: false,
@@ -61,7 +98,7 @@ const createMember = (socket: LX.Socket, displayName?: string): LX.Party.Member 
   }
 }
 
-const createPlaybackState = (): LX.Party.PlaybackState => {
+const createPlaybackState = (): InternalRoom['playback'] => {
   const now = Date.now()
   return {
     currentMusic: null,
@@ -75,7 +112,16 @@ const createPlaybackState = (): LX.Party.PlaybackState => {
     version: 0,
     updatedAt: now,
     operator: null,
+    songVersion: 0,
+    waiting: false,
+    nextMusic: null,
+    leaderClientId: null,
   }
+}
+
+/** 房间此刻放到哪里，毫秒 */
+const getProgress = ({ playing, waiting, progress, progressAt, rate }: InternalRoom['playback'], now: number) => {
+  return playing && !waiting ? Math.trunc(progress + Math.max(0, now - progressAt) * rate) : progress
 }
 
 const normalizeMaxMembers = (maxMembers?: number) => {
@@ -88,11 +134,17 @@ const sortMembers = (members: Iterable<LX.Party.Member>) => {
   return Array.from(members).sort((a, b) => a.joinedAt - b.joinedAt || a.clientId.localeCompare(b.clientId))
 }
 
+const isAbsent = (member: LX.Party.Member) => !member.isOnline && Date.now() - member.lastSeenAt >= ABSENCE_LIMIT
+
 export class PartyManage {
   private readonly rooms = new Map<string, InternalRoom>()
   private readonly roomCodeMap = new Map<string, string>()
   private readonly memberRoomMap = new Map<string, string>()
   private readonly releaseTimers = new Map<string, NodeJS.Timeout>()
+  /** 各设备现在用的连接。重连以后，旧连接可能过一会儿才断开 */
+  private readonly sockets = new Map<string, LX.Socket>()
+  /** 各连接上还没确认收到的换歌推送。重连以后，旧连接上的就不管了 */
+  private readonly unconfirmedSongs = new WeakMap<LX.Socket, number>()
   private wss: LX.SocketServer | null = null
 
   registerSocketServer(wss: LX.SocketServer) {
@@ -117,59 +169,61 @@ export class PartyManage {
   }
 
   createRoom(socket: LX.Socket, input: LX.Party.RoomCreateParams = {}): LX.Party.RoomSnapshot {
-    this.leaveCurrentRoom(socket.keyInfo.clientId)
-    const now = Date.now()
-    const roomId = this.createUniqueRoomId()
-    const roomCode = this.createUniqueRoomCode(input.roomCode)
-    const member = createMember(socket, input.displayName)
+    // 参数全部检查完才退出原来的房间，出错时留在原处
+    const roomCode = this.createUniqueRoomCode(parseText(input.roomCode))
+    const password = parseText(input.password) || null
+    const controlMode = parseControlMode(input.controlMode ?? 'host')
+    const member = createMember(socket, parseName(input.displayName))
+    const name = parseName(input.name) || getDefaultRoomName(member.displayName)
+    this.leaveCurrentRoom(member.clientId)
     member.isHost = true
     const room: InternalRoom = {
-      roomId,
+      roomId: this.createUniqueRoomId(),
       roomCode,
-      name: input.name?.trim() || `${socket.userInfo.name}${ROOM_NAME_SUFFIX}`,
+      name,
       ownerClientId: member.clientId,
-      password: input.password?.trim() || null,
+      password,
       members: new Map([[member.clientId, member]]),
       playback: createPlaybackState(),
+      queueCursor: 0,
       settings: {
-        controlMode: input.controlMode ?? 'host',
+        controlMode,
         maxMembers: normalizeMaxMembers(input.maxMembers),
       },
-      createdAt: now,
-      updatedAt: now,
+      createdAt: member.joinedAt,
+      updatedAt: member.joinedAt,
+      revision: 0,
     }
-    this.rooms.set(roomId, room)
-    this.roomCodeMap.set(roomCode, roomId)
-    this.memberRoomMap.set(member.clientId, roomId)
-    this.clearReleaseTimer(room.roomId)
-    this.broadcastRoomState(room, 'room_created')
-    return this.createRoomSnapshot(room)
+    this.rooms.set(room.roomId, room)
+    this.roomCodeMap.set(roomCode, room.roomId)
+    this.memberRoomMap.set(member.clientId, room.roomId)
+    return this.commit(room, 'room_created')
   }
 
   joinRoom(socket: LX.Socket, input: LX.Party.RoomJoinParams): LX.Party.RoomSnapshot {
+    const { clientId, deviceName } = socket.keyInfo
     const room = this.getRoom(input)
     if (!room) throw new Error('room not found')
-    if (room.password && room.password !== (input.password?.trim() || '')) throw new Error('invalid room password')
+    if (room.password && room.password !== parseText(input.password)) throw new Error('invalid room password')
+    const displayName = parseName(input.displayName)
 
-    const currentRoom = this.getRoomByClientId(socket.keyInfo.clientId)
-    if (currentRoom && currentRoom.roomId !== room.roomId) this.leaveCurrentRoom(socket.keyInfo.clientId)
-
-    let member = room.members.get(socket.keyInfo.clientId)
-    if (!member) {
-      if (room.members.size >= room.settings.maxMembers) throw new Error('room is full')
-      member = createMember(socket, input.displayName)
-      room.members.set(member.clientId, member)
-    } else {
-      member.deviceName = socket.keyInfo.deviceName
-      member.displayName = input.displayName?.trim() || member.displayName || socket.userInfo.name
+    const member = room.members.get(clientId)
+    if (member) {
+      member.deviceName = deviceName
+      member.displayName = displayName || member.displayName
       member.isOnline = true
       member.lastSeenAt = Date.now()
+      member.isAway = false
+      member.failedSongVersion = undefined
+    } else {
+      if (room.members.size >= room.settings.maxMembers && !this.releaseAbsentSeat(room)) throw new Error('room is full')
+      this.leaveCurrentRoom(clientId)
+      room.members.set(clientId, createMember(socket, displayName))
+      this.memberRoomMap.set(clientId, room.roomId)
     }
-    room.updatedAt = Date.now()
-    this.memberRoomMap.set(member.clientId, room.roomId)
+    this.replaceAbsentOwner(room)
     this.clearReleaseTimer(room.roomId)
-    this.broadcastRoomState(room, 'room_joined')
-    return this.createRoomSnapshot(room)
+    return this.commit(room, 'room_joined')
   }
 
   leaveRoom(socket: LX.Socket): void {
@@ -190,17 +244,15 @@ export class PartyManage {
   updateRoom(socket: LX.Socket, input: LX.Party.RoomUpdateParams): LX.Party.RoomSnapshot {
     const room = this.requireCurrentRoom(socket.keyInfo.clientId)
     this.assertIsOwner(room, socket.keyInfo.clientId)
-    if (input.name != null) room.name = input.name.trim() || room.name
-    if (input.password !== undefined) room.password = input.password?.trim() || null
-    if (input.controlMode) room.settings.controlMode = input.controlMode
-    if (input.maxMembers != null) {
-      const maxMembers = normalizeMaxMembers(input.maxMembers)
-      if (maxMembers < room.members.size) throw new Error('maxMembers can not be smaller than current member count')
-      room.settings.maxMembers = maxMembers
-    }
-    room.updatedAt = Date.now()
-    this.broadcastRoomState(room, 'room_updated')
-    return this.createRoomSnapshot(room)
+    const name = parseName(input.name) || room.name
+    const password = input.password === undefined ? room.password : parseText(input.password) || null
+    const controlMode = input.controlMode ? parseControlMode(input.controlMode) : room.settings.controlMode
+    const maxMembers = input.maxMembers == null ? room.settings.maxMembers : normalizeMaxMembers(input.maxMembers)
+    if (maxMembers < room.members.size) throw new Error('maxMembers can not be smaller than current member count')
+    room.name = name
+    room.password = password
+    room.settings = { controlMode, maxMembers }
+    return this.commit(room, 'room_updated')
   }
 
   transferOwner(socket: LX.Socket, targetClientId: string): LX.Party.RoomSnapshot {
@@ -208,20 +260,15 @@ export class PartyManage {
     this.assertIsOwner(room, socket.keyInfo.clientId)
     const targetMember = room.members.get(targetClientId)
     if (!targetMember) throw new Error('target member not found')
+    if (!targetMember.isOnline) throw new Error('target member is offline')
     this.applyOwner(room, targetClientId)
-    room.updatedAt = Date.now()
-    this.broadcastRoomState(room, 'owner_transferred')
-    return this.createRoomSnapshot(room)
+    return this.commit(room, 'owner_transferred')
   }
 
   updateMember(socket: LX.Socket, input: LX.Party.MemberUpdateParams): LX.Party.RoomSnapshot {
-    const room = this.requireCurrentRoom(socket.keyInfo.clientId)
-    const member = room.members.get(socket.keyInfo.clientId)
-    if (!member) throw new Error('member not found')
+    const { room, member } = this.requireMember(socket)
     this.applyMemberUpdate(member, socket, input)
-    room.updatedAt = Date.now()
-    this.broadcastRoomState(room, 'member_updated')
-    return this.createRoomSnapshot(room)
+    return this.commit(room, 'member_updated')
   }
 
   removeMember(socket: LX.Socket, targetClientId: string): LX.Party.RoomSnapshot {
@@ -229,126 +276,134 @@ export class PartyManage {
     this.assertIsOwner(room, socket.keyInfo.clientId)
     if (targetClientId === room.ownerClientId) throw new Error('host can not remove itself')
     if (!room.members.has(targetClientId)) throw new Error('target member not found')
-    room.members.delete(targetClientId)
-    this.memberRoomMap.delete(targetClientId)
-    room.updatedAt = Date.now()
-    this.broadcastRoomState(room, 'member_removed')
-    this.notifyClients([targetClientId], 'member_removed', null)
-    return this.createRoomSnapshot(room)
+    this.deleteMember(room, targetClientId)
+    const snapshot = this.commit(room, 'member_removed')
+    this.notifyClients([targetClientId], { reason: 'member_removed', room: null, roomId: room.roomId })
+    return snapshot
   }
 
   updatePlayback(socket: LX.Socket, input: LX.Party.PlaybackUpdateParams): LX.Party.RoomSnapshot {
-    const room = this.requireCurrentRoom(socket.keyInfo.clientId)
-    this.assertCanControl(room, socket.keyInfo.clientId)
-    const now = Date.now()
-    if (input.queue) room.playback.queue = this.createQueueItems(input.queue, socket)
-    if (input.currentIndex !== undefined) {
-      if (input.currentIndex < -1 || input.currentIndex >= room.playback.queue.length) throw new Error('currentIndex out of range')
-      room.playback.currentIndex = input.currentIndex
-      if (input.currentMusic === undefined) {
-        room.playback.currentMusic = input.currentIndex > -1
-          ? cloneMusicInfo(room.playback.queue[input.currentIndex]?.musicInfo ?? null)
-          : null
-      }
+    const { room, member } = this.requireMember(socket)
+    const { playback } = room
+    if ((input.ifSongVersion != null && input.ifSongVersion !== playback.songVersion) ||
+      (input.ifVersion != null && input.ifVersion !== playback.version)) return this.createRoomSnapshot(room)
+    // 报告已经出声、告知下一首都不算操作房间，没有控制权的成员也可以
+    if (input.started) return this.startClock(room, input)
+    if (input.nextMusic !== undefined) return this.announceNext(room, member, input.nextMusic)
+    this.assertCanControl(room, member.clientId)
+
+    const queue = input.queue && this.createQueueItems(input.queue, member)
+    let musicInfo = input.currentMusic && parseMusicInfo(input.currentMusic)
+    let isNewSong = !!input.start || (!!musicInfo && !isSameMusic(musicInfo, playback.currentMusic))
+    // 旧客户端每次都带上当前歌曲，新客户端只在换歌时带，并且一定有 start
+    const isLegacy = musicInfo !== undefined && !input.start
+    if (musicInfo === undefined && input.currentIndex != null) {
+      const items = queue ?? playback.queue
+      if (!(input.currentIndex >= -1 && input.currentIndex < items.length)) throw new Error('currentIndex out of range')
+      musicInfo = items[input.currentIndex]?.musicInfo ?? null
+      isNewSong ||= input.currentIndex !== playback.currentIndex
     }
-    if (input.currentMusic !== undefined) room.playback.currentMusic = cloneMusicInfo(input.currentMusic)
-    if (input.playing !== undefined) room.playback.playing = input.playing
-    if (input.progress !== undefined) room.playback.progress = Math.max(0, Math.trunc(input.progress))
-    if (input.progressAt !== undefined) room.playback.progressAt = Math.max(0, Math.trunc(input.progressAt))
-    else if (this.hasPlaybackAnchorUpdate(input)) room.playback.progressAt = now
-    if (input.duration !== undefined) room.playback.duration = input.duration == null ? null : Math.max(0, Math.trunc(input.duration))
-    if (input.rate !== undefined) room.playback.rate = input.rate > 0 ? input.rate : room.playback.rate
-    if (!room.playback.queue.length && room.playback.currentIndex !== -1) room.playback.currentIndex = -1
-    room.playback.updatedAt = now
-    room.playback.version += 1
-    room.playback.operator = createOperator(socket)
-    room.updatedAt = now
-    this.broadcastRoomState(room, 'playback_updated')
-    return this.createRoomSnapshot(room)
+    if (!musicInfo) isNewSong = false
+    // 几个旧客户端会在一首歌放完时各自切到下一首。没看到别人刚换的歌就发来的，不能再把房间切走
+    if (isLegacy && isNewSong && playback.operator?.clientId !== member.clientId && this.unconfirmedSongs.has(socket)) {
+      return this.createRoomSnapshot(room)
+    }
+
+    if (queue) this.replaceQueue(room, queue)
+    if (isNewSong) this.selectSong(room, member, musicInfo!, input.currentIndex)
+    else if (musicInfo === null) {
+      playback.currentMusic = null
+      playback.currentIndex = -1
+    }
+    playback.duration = playback.currentMusic && (parseTime(input.duration) ?? playback.duration)
+    const progress = isNewSong || !playback.currentMusic ? parseTime(input.progress) ?? 0 : parseTime(input.progress)
+    const rate = parseRate(input.rate)
+    if (musicInfo !== undefined || progress !== undefined || rate !== undefined || input.playing != null) {
+      this.setClock(room, member, {
+        progress,
+        rate,
+        playing: input.playing ?? playback.playing,
+        waiting: isNewSong ? !!input.start : playback.waiting && !isLegacy,
+      })
+    }
+    return this.commit(room, 'playback_updated', isNewSong)
   }
 
   setQueue(socket: LX.Socket, queue: LX.Party.QueueItemInput[]): LX.Party.RoomSnapshot {
-    const room = this.requireCurrentRoom(socket.keyInfo.clientId)
-    this.assertCanControl(room, socket.keyInfo.clientId)
-    room.playback.queue = this.createQueueItems(queue, socket)
-    this.repairPlaybackAfterQueueChange(room, socket)
-    this.broadcastRoomState(room, 'queue_updated')
-    return this.createRoomSnapshot(room)
+    const { room, member } = this.requireController(socket)
+    this.replaceQueue(room, this.createQueueItems(queue, member))
+    return this.commit(room, 'queue_updated', this.playQueueIfIdle(room, member))
   }
 
   appendQueue(socket: LX.Socket, queue: LX.Party.QueueItemInput[]): LX.Party.RoomSnapshot {
-    const room = this.requireCurrentRoom(socket.keyInfo.clientId)
-    this.assertCanControl(room, socket.keyInfo.clientId)
-    room.playback.queue.push(...this.createQueueItems(queue, socket))
-    this.repairPlaybackAfterQueueChange(room, socket, false)
-    this.broadcastRoomState(room, 'queue_updated')
-    return this.createRoomSnapshot(room)
+    const { room, member } = this.requireController(socket)
+    const { playback } = room
+    const items = this.createQueueItems(queue, member, new Set(playback.queue.map(item => item.id)))
+    if (!items.length) return this.createRoomSnapshot(room)
+    this.trimPlayedItems(room, items.length)
+    // 队列里没有等着放的歌时，把正在放的歌加进来就是从它开始排，不用再放一遍
+    const { length } = playback.queue
+    if (playback.currentIndex < 0 && room.queueCursor === length && isSameMusic(items[0].musicInfo, playback.currentMusic)) {
+      playback.currentIndex = length
+      room.queueCursor = length + 1
+    }
+    playback.queue.push(...items)
+    return this.commit(room, 'queue_updated', this.playQueueIfIdle(room, member))
   }
 
   removeQueueItems(socket: LX.Socket, ids: string[]): LX.Party.RoomSnapshot {
-    const room = this.requireCurrentRoom(socket.keyInfo.clientId)
-    this.assertCanControl(room, socket.keyInfo.clientId)
-    if (!ids.length) return this.createRoomSnapshot(room)
-    const currentId = room.playback.queue[room.playback.currentIndex]?.id
-    room.playback.queue = room.playback.queue.filter(item => !ids.includes(item.id))
-    const nextIndex = currentId ? room.playback.queue.findIndex(item => item.id === currentId) : -1
-    room.playback.currentIndex = nextIndex
-    room.playback.currentMusic = nextIndex > -1 ? cloneMusicInfo(room.playback.queue[nextIndex].musicInfo) : null
-    this.touchPlayback(room, socket)
-    this.broadcastRoomState(room, 'queue_updated')
-    return this.createRoomSnapshot(room)
+    const { room } = this.requireController(socket)
+    this.dropQueueItems(room, new Set(ids))
+    return this.commit(room, 'queue_updated')
   }
 
   moveQueueItem(socket: LX.Socket, input: LX.Party.QueueMoveParams): LX.Party.RoomSnapshot {
-    const room = this.requireCurrentRoom(socket.keyInfo.clientId)
-    this.assertCanControl(room, socket.keyInfo.clientId)
-    const currentId = room.playback.queue[room.playback.currentIndex]?.id ?? null
-    const index = room.playback.queue.findIndex(item => item.id === input.id)
+    const { room } = this.requireController(socket)
+    const { playback } = room
+    const { queue } = playback
+    const currentId = queue[playback.currentIndex]?.id
+    const index = queue.findIndex(item => item.id === input.id)
     if (index < 0) throw new Error('queue item not found')
-    const [item] = room.playback.queue.splice(index, 1)
-    const position = Math.max(0, Math.min(input.position, room.playback.queue.length))
-    room.playback.queue.splice(position, 0, item)
-    room.playback.currentIndex = currentId ? room.playback.queue.findIndex(queueItem => queueItem.id === currentId) : -1
-    this.touchPlayback(room, socket)
-    this.broadcastRoomState(room, 'queue_updated')
-    return this.createRoomSnapshot(room)
+    const position = Math.max(0, Math.min(parseTime(input.position) ?? index, queue.length - 1))
+    const [item] = queue.splice(index, 1)
+    queue.splice(position, 0, item)
+    if (index < room.queueCursor) room.queueCursor--
+    if (currentId) {
+      playback.currentIndex = queue.findIndex(item => item.id === currentId)
+      room.queueCursor = playback.currentIndex + 1
+    } else if (position < room.queueCursor) room.queueCursor++
+    return this.commit(room, 'queue_updated')
   }
 
   ping(socket: LX.Socket, input?: LX.Party.MemberPresenceUpdate): LX.Party.RoomSnapshot | null {
     const room = this.getRoomByClientId(socket.keyInfo.clientId)
-    if (!room) return null
-    const member = room.members.get(socket.keyInfo.clientId)
-    if (!member) return null
-    this.applyMemberUpdate(member, socket, input)
-    room.updatedAt = Date.now()
-    this.broadcastRoomState(room, input ? 'member_updated' : 'heartbeat')
-    return this.createRoomSnapshot(room)
+    const member = room?.members.get(socket.keyInfo.clientId)
+    if (!room || !member) return null
+    const isChanged = this.applyMemberUpdate(member, socket, input)
+    if (this.replaceAbsentOwner(room)) return this.commit(room, 'owner_transferred')
+    return isChanged ? this.commit(room, 'member_updated') : this.createRoomSnapshot(room)
   }
 
   syncSocket(socket: LX.Socket): LX.Party.RoomSnapshot | null {
+    this.sockets.set(socket.keyInfo.clientId, socket)
     const room = this.getRoomByClientId(socket.keyInfo.clientId)
     if (!room) return null
     const member = room.members.get(socket.keyInfo.clientId)
     if (!member) return null
-    const wasOffline = !member.isOnline
-    member.deviceName = socket.keyInfo.deviceName
-    member.isOnline = true
-    member.lastSeenAt = Date.now()
-    room.updatedAt = Date.now()
     this.clearReleaseTimer(room.roomId)
-    if (wasOffline) this.broadcastRoomState(room, 'member_online')
-    return this.createRoomSnapshot(room)
+    return this.applyMemberUpdate(member, socket) ? this.commit(room, 'member_online') : this.createRoomSnapshot(room)
   }
 
   handleSocketClose(socket: LX.Socket) {
-    const room = this.getRoomByClientId(socket.keyInfo.clientId)
-    if (!room) return
-    const member = room.members.get(socket.keyInfo.clientId)
-    if (!member || !member.isOnline) return
+    const { clientId } = socket.keyInfo
+    if (this.sockets.get(clientId) !== socket) return
+    this.sockets.delete(clientId)
+    const room = this.getRoomByClientId(clientId)
+    const member = room?.members.get(clientId)
+    if (!room || !member?.isOnline) return
     member.isOnline = false
     member.lastSeenAt = Date.now()
-    room.updatedAt = Date.now()
-    this.broadcastRoomState(room, 'member_offline')
+    this.commit(room, 'member_offline')
     this.scheduleReleaseIfNeeded(room)
   }
 
@@ -372,6 +427,19 @@ export class PartyManage {
     return room
   }
 
+  private requireMember(socket: LX.Socket) {
+    const room = this.requireCurrentRoom(socket.keyInfo.clientId)
+    const member = room.members.get(socket.keyInfo.clientId)
+    if (!member) throw new Error('member not found')
+    return { room, member }
+  }
+
+  private requireController(socket: LX.Socket) {
+    const context = this.requireMember(socket)
+    this.assertCanControl(context.room, context.member.clientId)
+    return context
+  }
+
   private assertIsOwner(room: InternalRoom, clientId: string) {
     if (room.ownerClientId !== clientId) throw new Error('only host can do this operation')
   }
@@ -386,58 +454,163 @@ export class PartyManage {
     for (const member of room.members.values()) member.isHost = member.clientId === targetClientId
   }
 
-  private applyMemberUpdate(member: LX.Party.Member, socket: LX.Socket, input?: LX.Party.MemberPresenceUpdate) {
+  /** 房主离开太久时，交给最早加入的在线成员，免得没人能接着放歌 */
+  private replaceAbsentOwner(room: InternalRoom) {
+    const owner = room.members.get(room.ownerClientId)
+    if (owner && !isAbsent(owner)) return false
+    const nextOwner = sortMembers(room.members.values()).find(member => member.isOnline)
+    if (!nextOwner) return false
+    this.applyOwner(room, nextOwner.clientId)
+    return true
+  }
+
+  /** 让离线最久的成员让出位置 */
+  private releaseAbsentSeat(room: InternalRoom) {
+    const [member] = Array.from(room.members.values()).filter(isAbsent).sort((a, b) => a.lastSeenAt - b.lastSeenAt)
+    if (!member) return false
+    this.deleteMember(room, member.clientId)
+    return true
+  }
+
+  private deleteMember(room: InternalRoom, clientId: string) {
+    room.members.delete(clientId)
+    this.memberRoomMap.delete(clientId)
+    if (room.playback.leaderClientId === clientId) room.playback.leaderClientId = null
+  }
+
+  /** 返回其他成员看得到的内容是否有变化 */
+  private applyMemberUpdate(member: LX.Party.Member, socket: LX.Socket, update?: LX.Party.MemberPresenceUpdate | null) {
+    // 客户端没有给参数时，经过 JSON 传过来的是 null
+    const input = update ?? {}
+    const { displayName, deviceName, isOnline, isReady, isLoading, failedSongVersion, isAway } = member
+    member.displayName = parseName(input.displayName) || displayName
     member.deviceName = socket.keyInfo.deviceName
     member.isOnline = true
     member.lastSeenAt = Date.now()
-    if (!input) return
-    if (input.displayName != null) member.displayName = input.displayName.trim() || member.displayName
-    if (input.isReady != null) member.isReady = input.isReady
-    if (input.isLoading != null) member.isLoading = input.isLoading
+    if (input.isReady != null) member.isReady = !!input.isReady
+    if (input.isLoading != null) member.isLoading = !!input.isLoading
+    if (parseNumber(input.failedSongVersion) !== undefined) member.failedSongVersion = input.failedSongVersion
+    if (input.isAway != null) member.isAway = !!input.isAway
+    return !isOnline || member.displayName !== displayName || member.deviceName !== deviceName ||
+      member.isReady !== isReady || member.isLoading !== isLoading || member.failedSongVersion !== failedSongVersion ||
+      !!member.isAway !== !!isAway
   }
 
-  private createQueueItems(queue: LX.Party.QueueItemInput[], socket: LX.Socket): LX.Party.QueueItem[] {
-    const operator = createOperator(socket)
-    const now = Date.now()
-    return queue.map((item, index) => ({
-      id: item.id?.trim() || `${randomString(10)}${index}`,
-      musicInfo: cloneMusicInfo(item.musicInfo) as LX.Music.MusicInfo,
-      addedAt: now,
-      requestedBy: { ...operator },
-    }))
-  }
-
-  private hasPlaybackAnchorUpdate(input: LX.Party.PlaybackUpdateParams) {
-    return input.currentMusic !== undefined
-      || input.currentIndex !== undefined
-      || input.playing !== undefined
-      || input.progress !== undefined
-      || input.queue !== undefined
-  }
-
-  private touchPlayback(room: InternalRoom, socket: LX.Socket) {
-    const now = Date.now()
-    room.playback.updatedAt = now
-    room.playback.progressAt = now
-    room.playback.version += 1
-    room.playback.operator = createOperator(socket)
-    room.updatedAt = now
-  }
-
-  private repairPlaybackAfterQueueChange(room: InternalRoom, socket: LX.Socket, resetWhenEmpty = true) {
-    if (!room.playback.queue.length) {
-      if (resetWhenEmpty) {
-        room.playback.currentIndex = -1
-        room.playback.currentMusic = null
+  private createQueueItems(queue: LX.Party.QueueItemInput[], member: LX.Party.Member, usedIds = new Set<string>()): LX.Party.QueueItem[] {
+    if (queue.length > MAX_QUEUE_LENGTH) throw new Error('queue is full')
+    const addedAt = Date.now()
+    return queue.map(item => {
+      let id = parseText(item.id)
+      while (!id || usedIds.has(id)) id = randomString(QUEUE_ITEM_ID_LENGTH)
+      usedIds.add(id)
+      return {
+        id,
+        musicInfo: parseMusicInfo(item.musicInfo),
+        addedAt,
+        requestedBy: createOperator(member),
       }
-    } else if (room.playback.currentIndex < 0 || room.playback.currentIndex >= room.playback.queue.length) {
-      room.playback.currentIndex = 0
-      room.playback.currentMusic = cloneMusicInfo(room.playback.queue[0].musicInfo)
+    })
+  }
+
+  /** 换掉整个队列。正在放的歌照常放完，还在新队列里就从它往后放 */
+  private replaceQueue(room: InternalRoom, queue: LX.Party.QueueItem[]) {
+    const { playback } = room
+    const currentId = playback.queue[playback.currentIndex]?.id
+    playback.queue = queue
+    playback.currentIndex = currentId ? queue.findIndex(item => item.id === currentId) : -1
+    room.queueCursor = playback.currentIndex + 1
+  }
+
+  /** 移除正在放的歌也只是把它移出队列，接下来仍放它后面那首 */
+  private dropQueueItems(room: InternalRoom, ids: Set<string>) {
+    const { playback } = room
+    const currentId = playback.queue[playback.currentIndex]?.id
+    const isKept = (item: LX.Party.QueueItem) => !ids.has(item.id)
+    room.queueCursor = playback.queue.slice(0, room.queueCursor).filter(isKept).length
+    playback.queue = playback.queue.filter(isKept)
+    playback.currentIndex = currentId ? playback.queue.findIndex(item => item.id === currentId) : -1
+  }
+
+  /** 放不下新加的歌时，从最早放过的开始腾位置 */
+  private trimPlayedItems(room: InternalRoom, addedLength: number) {
+    const { queue, currentIndex } = room.playback
+    const excess = queue.length + addedLength - MAX_QUEUE_LENGTH
+    if (excess <= 0) return
+    const playedLength = currentIndex < 0 ? room.queueCursor : currentIndex
+    if (excess > playedLength) throw new Error('queue is full')
+    this.dropQueueItems(room, new Set(queue.slice(0, excess).map(item => item.id)))
+  }
+
+  /** 房间里还没有歌时，直接从队列开始放 */
+  private playQueueIfIdle(room: InternalRoom, member: LX.Party.Member) {
+    const { playback, queueCursor } = room
+    const item = playback.queue[queueCursor]
+    if (playback.currentMusic != null || !item) return false
+    this.selectSong(room, member, item.musicInfo, queueCursor)
+    this.setClock(room, member, { playing: true, progress: 0, waiting: true })
+    return true
+  }
+
+  /** 换到另一首歌。index 是它在队列里的位置，不在队列里为 -1 */
+  private selectSong(room: InternalRoom, member: LX.Party.Member, musicInfo: LX.Music.MusicInfo, index = -1) {
+    const { playback } = room
+    // 对方算出位置以后队列可能又变了，以歌曲为准
+    if (index > -1 && !isSameMusic(playback.queue[index]?.musicInfo, musicInfo)) {
+      index = playback.queue.findIndex(item => isSameMusic(item.musicInfo, musicInfo))
     }
-    this.touchPlayback(room, socket)
+    if (index > -1) room.queueCursor = index + 1
+    // 队列里的歌只是插播，放完还是回到原来那个人的播放列表。替他换到他的下一首也一样
+    if ((index < 0 && !isSameMusic(musicInfo, playback.nextMusic)) || !playback.leaderClientId) playback.leaderClientId = member.clientId
+    playback.currentMusic = musicInfo
+    playback.currentIndex = index
+    playback.duration = null
+    playback.nextMusic = null
+    playback.songVersion++
+  }
+
+  /** 从现在起按新的状态计时。没给进度时停在房间此刻的位置 */
+  private setClock(room: InternalRoom, member: LX.Party.Member, { playing, waiting, progress, rate }: {
+    playing: boolean
+    waiting: boolean
+    progress?: number
+    rate?: number
+  }) {
+    const { playback } = room
+    const now = Date.now()
+    playback.progress = progress ?? getProgress(playback, now)
+    playback.progressAt = now
+    playback.playing = playing && !!playback.currentMusic
+    playback.waiting = waiting && playback.playing
+    playback.rate = rate ?? playback.rate
+    playback.version++
+    playback.updatedAt = now
+    playback.operator = createOperator(member)
+  }
+
+  /** 第一台设备出声时开始计时，晚一步的设备自己追上来 */
+  private startClock(room: InternalRoom, input: LX.Party.PlaybackUpdateParams) {
+    const { playback } = room
+    if (!playback.waiting) return this.createRoomSnapshot(room)
+    const progress = parseTime(input.progress) ?? playback.progress
+    if (Math.abs(progress - playback.progress) < MAX_START_GAP) playback.progress = progress
+    playback.progressAt = Date.now()
+    playback.duration = parseTime(input.duration) ?? playback.duration
+    playback.waiting = false
+    playback.version++
+    playback.updatedAt = playback.progressAt
+    return this.commit(room, 'playback_updated')
+  }
+
+  /** 队列放完以后的下一首。从谁的播放列表放就由谁告知，中途改成仅房主可控也一样 */
+  private announceNext(room: InternalRoom, member: LX.Party.Member, musicInfo: LX.Music.MusicInfo | null) {
+    const { playback } = room
+    if (playback.leaderClientId !== member.clientId) return this.createRoomSnapshot(room)
+    playback.nextMusic = musicInfo && parseMusicInfo(musicInfo)
+    return this.commit(room, 'playback_updated')
   }
 
   private createRoomSnapshot(room: InternalRoom): LX.Party.RoomSnapshot {
+    const { playback, queueCursor } = room
     return {
       roomId: room.roomId,
       roomCode: room.roomCode,
@@ -445,29 +618,18 @@ export class PartyManage {
       ownerClientId: room.ownerClientId,
       members: sortMembers(room.members.values()).map(member => ({ ...member })),
       settings: {
-        controlMode: room.settings.controlMode,
-        maxMembers: room.settings.maxMembers,
+        ...room.settings,
         hasPassword: !!room.password,
       },
       playback: {
-        currentMusic: cloneMusicInfo(room.playback.currentMusic),
-        currentIndex: room.playback.currentIndex,
-        queue: room.playback.queue.map(item => ({
-          ...item,
-          requestedBy: { ...item.requestedBy },
-          musicInfo: cloneMusicInfo(item.musicInfo) as LX.Music.MusicInfo,
-        })),
-        playing: room.playback.playing,
-        progress: room.playback.progress,
-        progressAt: room.playback.progressAt,
-        duration: room.playback.duration,
-        rate: room.playback.rate,
-        version: room.playback.version,
-        updatedAt: room.playback.updatedAt,
-        operator: cloneOperator(room.playback.operator),
+        ...playback,
+        queue: [...playback.queue],
+        nextIndex: queueCursor < playback.queue.length ? queueCursor : -1,
       },
       createdAt: room.createdAt,
       updatedAt: room.updatedAt,
+      revision: room.revision,
+      serverTime: Date.now(),
     }
   }
 
@@ -478,13 +640,13 @@ export class PartyManage {
       roomCode: room.roomCode,
       name: room.name,
       ownerClientId: room.ownerClientId,
-      ownerName: owner?.displayName || owner?.userName || '',
+      ownerName: owner?.displayName ?? '',
       memberCount: room.members.size,
       onlineCount: Array.from(room.members.values()).filter(member => member.isOnline).length,
       maxMembers: room.settings.maxMembers,
       hasPassword: !!room.password,
       controlMode: room.settings.controlMode,
-      currentMusic: cloneMusicInfo(room.playback.currentMusic),
+      currentMusic: room.playback.currentMusic,
       playing: room.playback.playing,
     }
   }
@@ -492,41 +654,44 @@ export class PartyManage {
   private leaveCurrentRoom(clientId: string) {
     const room = this.getRoomByClientId(clientId)
     if (!room) return
-    const leavingOwner = room.ownerClientId === clientId
-    room.members.delete(clientId)
-    this.memberRoomMap.delete(clientId)
-    room.updatedAt = Date.now()
+    this.deleteMember(room, clientId)
     if (!room.members.size) {
       this.destroyRoom(room, [clientId], 'room_left')
       return
     }
-    if (leavingOwner) {
-      const nextOwner = sortMembers(room.members.values())[0]
-      if (nextOwner) this.applyOwner(room, nextOwner.clientId)
+    const isOwner = room.ownerClientId === clientId
+    if (isOwner) {
+      const members = sortMembers(room.members.values())
+      this.applyOwner(room, (members.find(member => member.isOnline) ?? members[0]).clientId)
     }
-    const reason: LX.Sync.Party.SyncReason = leavingOwner ? 'owner_transferred' : 'room_left'
-    this.broadcastRoomState(room, reason)
-    this.notifyClients([clientId], 'room_left', null)
+    this.commit(room, isOwner ? 'owner_transferred' : 'room_left')
+    this.notifyClients([clientId], { reason: 'room_left', room: null, roomId: room.roomId })
+    this.scheduleReleaseIfNeeded(room)
   }
 
-  private broadcastRoomState(room: InternalRoom, reason: LX.Sync.Party.SyncReason) {
-    this.notifyClients(Array.from(room.members.keys()), reason, this.createRoomSnapshot(room))
+  /** 房间有变化：通知所有成员，并返回同一份快照 */
+  private commit(room: InternalRoom, reason: LX.Sync.Party.SyncReason, isNewSong = false) {
+    room.updatedAt = Date.now()
+    room.revision++
+    const snapshot = this.createRoomSnapshot(room)
+    this.notifyClients(Array.from(room.members.keys()), { reason, room: snapshot }, isNewSong)
+    return snapshot
   }
 
-  private notifyClients(clientIds: string[], reason: LX.Sync.Party.SyncReason, room: LX.Party.RoomSnapshot | null) {
+  private notifyClients(clientIds: string[], data: LX.Sync.Party.NotifyAction['data'], isNewSong = false) {
     if (!this.wss || !clientIds.length) return
     const targetIds = new Set(clientIds)
-    const action: LX.Sync.Party.NotifyAction = {
-      action: 'party_room_state',
-      data: {
-        reason,
-        room,
-      },
-    }
+    const action: LX.Sync.Party.NotifyAction = { action: 'party_room_state', data }
     for (const client of this.wss.clients) {
       if (!client.moduleReadys?.party || !targetIds.has(client.keyInfo.clientId)) continue
+      if (isNewSong) this.unconfirmedSongs.set(client, (this.unconfirmedSongs.get(client) ?? 0) + 1)
       void client.remoteQueueParty.onPartySyncAction(action).catch(() => {
         client.close(SYNC_CLOSE_CODE.failed)
+      }).finally(() => {
+        if (!isNewSong) return
+        const count = (this.unconfirmedSongs.get(client) ?? 0) - 1
+        if (count > 0) this.unconfirmedSongs.set(client, count)
+        else this.unconfirmedSongs.delete(client)
       })
     }
   }
@@ -537,7 +702,7 @@ export class PartyManage {
     this.clearReleaseTimer(room.roomId)
     for (const memberId of room.members.keys()) this.memberRoomMap.delete(memberId)
     for (const memberId of notifyClientIds) this.memberRoomMap.delete(memberId)
-    this.notifyClients(notifyClientIds, reason, null)
+    this.notifyClients(notifyClientIds, { reason, room: null, roomId: room.roomId })
   }
 
   private scheduleReleaseIfNeeded(room: InternalRoom) {

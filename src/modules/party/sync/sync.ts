@@ -12,4 +12,8 @@ export const sync = async(socket: LX.Socket) => {
   if (disconnected) throw new Error('disconnected')
   await socket.remoteQueueParty.party_sync_finished()
   socket.moduleReadys.party = true
+  // 上面这两步期间收不到推送，房间有变化就补发一次
+  const latestRoom = partyManage.getCurrentRoom(socket)
+  if (latestRoom?.revision === room?.revision) return
+  await socket.remoteQueueParty.onPartySyncAction({ action: 'party_room_state', data: { reason: 'initial_sync', room: latestRoom } })
 }
