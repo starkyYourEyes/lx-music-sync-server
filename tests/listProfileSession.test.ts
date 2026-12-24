@@ -689,6 +689,7 @@ test('old account lists cannot re-enter through stored snapshots, reconnect, pro
   const history = user.listManage.snapshotDataManage
   const key = require('../src/utils').toMD5(JSON.stringify(raw))
   await history.saveSnapshot(key, JSON.stringify(raw))
+  history.snapshotInfo.list.push(key)
   await history.updateDeviceSnapshotKey(legacy.keyInfo.clientId, key)
   assert.deepEqual(await history.getSnapshot(key), data)
   assert.ok(JSON.parse(fs.readFileSync(path.join(history.snapshotDir, 'snapshot_' + key), 'utf8')).userList.some((item: any) => item.id == cacheId))

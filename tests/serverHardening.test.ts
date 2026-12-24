@@ -33,7 +33,7 @@ const { publicKey, privateKey } = generateKeyPairSync('rsa', {
 
 after(() => fs.rmSync(root, { recursive: true, force: true }))
 
-async function launchServer(mode: 'normal' | 'duplicate' | 'invalid-config' = 'normal', profile?: { config: boolean, env?: string }) {
+async function launchServer(mode: 'normal' | 'duplicate' | 'invalid-config' = 'normal', profile?: { config: boolean, env?: string }, prepare?: (dir: string, userDir: string) => void) {
   const dir = fs.mkdtempSync(path.join(root, 'server-'))
   const logPath = path.join(dir, 'logs')
   const configPath = path.join(dir, mode === 'invalid-config' ? 'settings.json' : 'settings.js')
@@ -49,6 +49,7 @@ async function launchServer(mode: 'normal' | 'duplicate' | 'invalid-config' = 'n
     return [clientId, { clientId, deviceName: clientId, key: '', isMobile: false, lastConnectDate: 0 }]
   }))
   fs.writeFileSync(path.join(userDir, File.userDevicesJSON), JSON.stringify({ userName: 'full', clients }))
+  prepare?.(dir, userDir)
 
   const probe = net.createServer()
   probe.listen(0, host)
@@ -260,6 +261,94 @@ describe('playlist profile startup configuration', () => {
       }
     })
   }
+})
+
+describe('damaged files at start', () => {
+  const kept = (dir: string, name: string) => fs.readdirSync(dir).filter(file => file.startsWith(name + '.corrupt-'))
+
+  for (const [damage, content] of [['empty', ''], ['cut off', '{"userName":"full","clients":{"device-0"'], ['without devices', '{"userName":"full"}']]) {
+    it(`starts with one user's device list ${damage}; the others connect and this user can pair again`, async() => {
+      const server = await launchServer('normal', undefined, (_dir, userDir) => { fs.writeFileSync(path.join(userDir, File.userDevicesJSON), content) })
+      try {
+        await ready(server)
+        const ws = await connect(server, 'other user')
+        ws.close()
+        assert.equal((await pair(server, 'paired again', fullPassword)).code, 200)
+        const userDir = path.join(server.dir, File.userDir, getUserDirname('full'))
+        const devicesPath = path.join(userDir, File.userDevicesJSON)
+        await until(() => fs.existsSync(devicesPath) && fs.readFileSync(devicesPath, 'utf8').includes('paired again'))
+        const [file, ...others] = kept(userDir, File.userDevicesJSON)
+        assert.deepEqual(others, [])
+        assert.equal(fs.readFileSync(path.join(userDir, file), 'utf8'), content)
+        assert.match(fs.readFileSync(path.join(server.logPath, 'errors.log'), 'utf8'), /devices\.json\.corrupt-/)
+      } finally {
+        await server.stop()
+      }
+    })
+  }
+
+  it('starts when a device list cannot be read, leaves it alone, and knows its devices as soon as it can be read', async() => {
+    const key = randomBytes(16).toString('base64')
+    const server = await launchServer('normal', undefined, (_dir, userDir) => {
+      const devicesPath = path.join(userDir, File.userDevicesJSON)
+      const clients = { known: { clientId: 'known', deviceName: 'known', key, isMobile: false, lastConnectDate: 0 } }
+      fs.writeFileSync(devicesPath + '.kept', JSON.stringify({ userName: 'full', clients }))
+      fs.unlinkSync(devicesPath)
+      fs.mkdirSync(devicesPath)
+    })
+    const open = async() => {
+      const query = new URLSearchParams({ i: 'known', t: aesEncrypt(SYNC_CODE.msgConnect, key) })
+      const ws = new WebSocket('ws://' + host + ':' + String(server.port) + '/socket?' + query.toString())
+      await once(ws, 'open', { signal: AbortSignal.timeout(3000) })
+      ws.close()
+    }
+    try {
+      await ready(server)
+      const ws = await connect(server, 'other user')
+      ws.close()
+      assert.deepEqual(await pair(server, 'refused', fullPassword), { code: 500, body: 'Internal Server Error' })
+      const userDir = path.join(server.dir, File.userDir, getUserDirname('full'))
+      assert.ok(fs.statSync(path.join(userDir, File.userDevicesJSON)).isDirectory())
+      assert.match(fs.readFileSync(path.join(server.logPath, 'errors.log'), 'utf8'), /EISDIR/)
+      // the device keeps trying, which must not count as failed logins
+      for (let i = 0; i < 12; i++) await assert.rejects(open(), /401/)
+      const devicesPath = path.join(userDir, File.userDevicesJSON)
+      fs.rmdirSync(devicesPath)
+      fs.renameSync(devicesPath + '.kept', devicesPath)
+      await open()
+    } finally {
+      await server.stop()
+    }
+  })
+
+  it('blocks unknown devices as usual when there is a file between the user folders', async() => {
+    const server = await launchServer('normal', undefined, dir => { fs.writeFileSync(path.join(dir, File.userDir, 'backup.tar.gz'), '') })
+    try {
+      await ready(server)
+      const login = async() => (await get(server.port, '/ah', { i: 'unknown', m: 'x', 'x-test-ip': '192.0.2.9' })).code
+      for (let i = 0; i < 10; i++) assert.equal(await login(), 401)
+      assert.equal(await login(), 403)
+    } finally {
+      await server.stop()
+    }
+  })
+
+  it('starts with an empty server information file', async() => {
+    const server = await launchServer('normal', undefined, dir => { fs.writeFileSync(path.join(dir, File.serverInfoJSON), '') })
+    try {
+      await ready(server)
+      const { code, body } = await get(server.port, '/id')
+      assert.equal(code, 200)
+      const serverInfoPath = path.join(server.dir, File.serverInfoJSON)
+      await until(() => fs.existsSync(serverInfoPath))
+      const { serverId, version } = JSON.parse(fs.readFileSync(serverInfoPath, 'utf8'))
+      assert.equal(body, SYNC_CODE.idPrefix + String(serverId))
+      assert.equal(version, 2)
+      assert.equal(kept(server.dir, File.serverInfoJSON).length, 1)
+    } finally {
+      await server.stop()
+    }
+  })
 })
 
 describe('process diagnostics', () => {

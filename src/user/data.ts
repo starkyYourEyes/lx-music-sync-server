@@ -1,8 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { throttle } from '@/utils/common'
 import { filterFileName, toMD5 } from '@/utils'
+import { createSaver, readJSONFile, writeFileAtomic } from '@/utils/atomicFile'
+import { syncLog } from '@/utils/log4js'
 import { File } from '@/constants'
 
 
@@ -14,22 +15,18 @@ interface DevicesInfo {
   userName: string
   clients: Record<string, LX.Sync.KeyInfo>
 }
+const isRecord = (data: unknown) => typeof data == 'object' && data !== null && !Array.isArray(data)
+
 const serverInfoFilePath = path.join(global.lx.dataPath, File.serverInfoJSON)
-const saveServerInfoThrottle = throttle(() => {
-  fs.writeFile(serverInfoFilePath, JSON.stringify(serverInfo), 'utf8', (err) => {
-    if (err) console.error(err)
-  })
-})
-let serverInfo: ServerInfo
-if (fs.existsSync(serverInfoFilePath)) {
-  serverInfo = JSON.parse(fs.readFileSync(serverInfoFilePath).toString())
-} else {
-  serverInfo = {
+const saveServerInfoThrottle = createSaver(serverInfoFilePath, async() => writeFileAtomic(serverInfoFilePath, JSON.stringify(serverInfo)))
+const createServerInfo = (): ServerInfo => {
+  saveServerInfoThrottle()
+  return {
     serverId: randomBytes(4 * 4).toString('base64'),
     version: 2,
   }
-  saveServerInfoThrottle()
 }
+const serverInfo = readJSONFile<ServerInfo>(serverInfoFilePath, data => typeof data?.serverId == 'string') ?? createServerInfo()
 export const getServerId = (): string => {
   return serverInfo.serverId
 }
@@ -54,22 +51,39 @@ export const getUserConfig = (userName: string): Required<LX.User> => {
 }
 
 
+const readDevicesInfo = (filename: string) => {
+  return readJSONFile<DevicesInfo>(filename, data => typeof data?.userName == 'string' && isRecord(data.clients))
+}
+
 // 读取所有用户目录下的devicesInfo信息，建立clientId与用户的对应关系，用于非首次连接
 const deviceUserMap = new Map<string, string>()
-for (const deviceInfo of fs.readdirSync(global.lx.userPath).map(dirname => {
-  const devicesFilePath = path.join(global.lx.userPath, dirname, File.userDevicesJSON)
-  if (fs.existsSync(devicesFilePath)) {
-    const devicesInfo = JSON.parse(fs.readFileSync(devicesFilePath).toString()) as DevicesInfo
-    if (getUserDirname(devicesInfo.userName) == dirname) return { userName: devicesInfo.userName, devices: devicesInfo.clients }
+/** 还没有读到的用户目录。一个用户的文件读不出来（没有权限、磁盘出错），不影响其他用户 */
+const unreadDirnames = new Set(fs.readdirSync(global.lx.userPath))
+const readDeviceUsers = () => {
+  let error: Error | undefined
+  for (const dirname of unreadDirnames) {
+    try {
+      const devicesInfo = readDevicesInfo(path.join(global.lx.userPath, dirname, File.userDevicesJSON))
+      unreadDirnames.delete(dirname)
+      if (!devicesInfo?.userName || getUserDirname(devicesInfo.userName) != dirname) continue
+      for (const device of Object.values(devicesInfo.clients)) deviceUserMap.set(device.clientId, devicesInfo.userName)
+    } catch (err) {
+      syncLog.error('Read devices failed', dirname, err)
+      // 混在里面的文件，不是用户目录
+      if ((err as NodeJS.ErrnoException).code == 'ENOTDIR') unreadDirnames.delete(dirname)
+      else error = err as Error
+    }
   }
-  return { userName: '', devices: {} }
-})) {
-  for (const device of Object.values(deviceInfo.devices)) {
-    if (deviceInfo.userName) deviceUserMap.set(device.clientId, deviceInfo.userName)
-  }
+  return error
 }
+readDeviceUsers()
 export const getUserName = (clientId: string | null): string | null => {
   if (!clientId) return null
+  if (!deviceUserMap.has(clientId)) {
+    // 可能是之前没读到的，再读一次。还是读不出来就不知道它有没有配对过，不能算作登录失败：重试几次就会封掉 IP
+    const error = readDeviceUsers()
+    if (error && !deviceUserMap.has(clientId)) throw error
+  }
   return deviceUserMap.get(clientId) ?? null
 }
 export const setUserName = (clientId: string, dir: string) => {
@@ -128,13 +142,9 @@ export class UserDataManage {
     this.userName = userName
     this.userDir = path.join(global.lx.userPath, getUserDirname(userName))
     this.devicesFilePath = path.join(this.userDir, File.userDevicesJSON)
-    this.devicesInfo = fs.existsSync(this.devicesFilePath) ? JSON.parse(fs.readFileSync(this.devicesFilePath).toString()) : { userName, clients: {} }
+    this.devicesInfo = readDevicesInfo(this.devicesFilePath) ?? { userName, clients: {} }
 
-    this.saveDevicesInfoThrottle = throttle(() => {
-      fs.writeFile(this.devicesFilePath, JSON.stringify(this.devicesInfo), 'utf8', (err) => {
-        if (err) console.error(err)
-      })
-    })
+    this.saveDevicesInfoThrottle = createSaver(this.devicesFilePath, async() => writeFileAtomic(this.devicesFilePath, JSON.stringify(this.devicesInfo)))
   }
 }
 // type UserDataManages = Map<string, UserDataManage>

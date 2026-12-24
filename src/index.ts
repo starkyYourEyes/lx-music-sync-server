@@ -223,6 +223,11 @@ checkUserConfig(global.lx.config.users)
 console.log(`Users:
 ${global.lx.config.users.map(user => `  ${user.name}`).join('\n') || '  No User'}
 `)
+
+// 读用户数据时要能记日志
+initLogger()
+loggerReady = true
+
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { getUserDirname } = require('@/user')
 for (const user of global.lx.config.users) {
@@ -230,8 +235,6 @@ for (const user of global.lx.config.users) {
   checkAndCreateDir(dataPath)
   user.dataPath = dataPath
 }
-initLogger()
-loggerReady = true
 
 
 /**

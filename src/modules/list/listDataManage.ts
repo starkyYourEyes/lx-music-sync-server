@@ -1,27 +1,44 @@
 import { arrPush, arrPushByPosition, arrUnshift } from '@/utils/common'
 import { LIST_IDS } from '@/constants'
+import { syncLog } from '@/utils/log4js'
 import { type SnapshotDataManage } from './snapshotDataManage'
 
 export class ListDataManage {
   snapshotDataManage: SnapshotDataManage
-  private readonly ready: Promise<void>
+  private loading: Promise<void> | null = null
   userLists: LX.List.UserListInfo[] = []
   allMusicList = new Map<string, LX.Music.MusicInfo[]>()
 
   constructor(snapshotDataManage: SnapshotDataManage) {
     this.snapshotDataManage = snapshotDataManage
+    this.ready.catch(err => { syncLog.error('Load lists failed', err) })
+  }
 
-    let listData: LX.Sync.List.ListData | null
-    this.ready = this.snapshotDataManage.getSnapshotInfo().then(async(snapshotInfo) => {
-      if (snapshotInfo.latest) listData = await this.snapshotDataManage.getSnapshot(snapshotInfo.latest)
-      if (!listData) listData = { defaultList: [], loveList: [], userList: [] }
-      this.allMusicList.set(LIST_IDS.DEFAULT, listData.defaultList)
-      this.allMusicList.set(LIST_IDS.LOVE, listData.loveList)
-      this.userLists.push(...listData.userList.map(({ list, ...l }) => {
-        this.allMusicList.set(l.id, list)
-        return l
-      }))
+  /** 读取失败时用到歌单的操作都会失败，下次用到时再读一次 */
+  get ready() {
+    return this.loading ??= this.load().catch(err => {
+      this.loading = null
+      throw err
     })
+  }
+
+  private readonly load = async() => {
+    const { latest } = await this.snapshotDataManage.getSnapshotInfo()
+    let listData = latest ? await this.snapshotDataManage.getSnapshot(latest) ?? await this.snapshotDataManage.recoverSnapshot() : null
+    listData ??= { defaultList: [], loveList: [], userList: [] }
+    this.allMusicList.set(LIST_IDS.DEFAULT, listData.defaultList)
+    this.allMusicList.set(LIST_IDS.LOVE, listData.loveList)
+    this.userLists.push(...listData.userList.map(({ list, ...l }) => {
+      this.allMusicList.set(l.id, list)
+      return l
+    }))
+  }
+
+  /** 丢掉没有存下来的修改，下次用到时从最新的快照重新读 */
+  reload = () => {
+    this.loading = null
+    this.userLists = []
+    this.allMusicList.clear()
   }
 
   getListData = async(): Promise<LX.Sync.List.ListData> => {
