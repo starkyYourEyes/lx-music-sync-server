@@ -1,3 +1,4 @@
+import { finishPeerLists, readPeerLists, sendPeerAction, setPeerLists } from './peerLists'
 // import { SYNC_CLOSE_CODE } from '@/constants'
 import { SYNC_CLOSE_CODE, TRANS_MODE } from '@/constants'
 import { getUserSpace, getUserConfig } from '@/user'
@@ -21,7 +22,7 @@ const patchListData = (listData: Partial<LX.Sync.List.ListData>): LX.Sync.List.L
 
 const getRemoteListData = async(socket: LX.Socket): Promise<LX.Sync.List.ListData> => {
   console.log('getRemoteListData')
-  return patchListData(await socket.remoteQueueList.list_sync_get_list_data())
+  return readPeerLists(socket, patchListData(await socket.remoteQueueList.list_sync_get_list_data()))
 }
 
 const getRemoteListMD5 = async(socket: LX.Socket): Promise<string> => {
@@ -37,7 +38,7 @@ const getSyncMode = async(socket: LX.Socket): Promise<LX.Sync.List.SyncMode> => 
 }
 
 const finishedSync = async(socket: LX.Socket) => {
-  await socket.remoteQueueList.list_sync_finished()
+  await finishPeerLists(socket)
 }
 
 
@@ -53,7 +54,7 @@ const overwriteRemoteListData = async(socket: LX.Socket, listData: LX.Sync.List.
   const userSpace = getUserSpace(socket.userInfo.name)
   socket.broadcast((client) => {
     if (excludeIds.includes(client.keyInfo.clientId) || client.userInfo?.name != socket.userInfo.name || !client.moduleReadys?.list) return
-    tasks.push(client.remoteQueueList.onListSyncAction(action).then(async() => {
+    tasks.push(sendPeerAction(client, action).then(async() => {
       notifyListChanged(client)
       return userSpace.listManage.updateDeviceSnapshotKey(client.keyInfo.clientId, key)
     }).catch(err => {
@@ -67,7 +68,7 @@ const overwriteRemoteListData = async(socket: LX.Socket, listData: LX.Sync.List.
   await Promise.all(tasks)
 }
 const setRemotelList = async(socket: LX.Socket, listData: LX.Sync.List.ListData, key: string): Promise<void> => {
-  await socket.remoteQueueList.list_sync_set_list_data(listData)
+  await setPeerLists(socket, listData)
   const userSpace = getUserSpace(socket.userInfo.name)
   await userSpace.listManage.updateDeviceSnapshotKey(socket.keyInfo.clientId, key)
 }
@@ -314,6 +315,13 @@ const handleMergeListDataFromSnapshot = async(socket: LX.Socket, snapshot: LX.Sy
 
   const addMusicLocationType = getUserConfig(socket.userInfo.name)['list.addMusicLocationType']
   const [remoteListData, localListData] = await Promise.all([getRemoteListData(socket), getLocalListData(socket)])
+  // A legacy peer hashes its platform caches too. When shared lists agree,
+  // advance only this device's baseline instead of rewriting all other devices.
+  if (JSON.stringify(remoteListData) == JSON.stringify(localListData)) {
+    const { listManage } = getUserSpace(socket.userInfo.name)
+    await listManage.updateDeviceSnapshotKey(socket.keyInfo.clientId, await listManage.getCurrentListInfoKey())
+    return
+  }
   const newListData: LX.Sync.List.ListData = {
     defaultList: [],
     loveList: [],

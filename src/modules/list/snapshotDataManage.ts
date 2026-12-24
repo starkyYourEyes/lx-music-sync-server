@@ -1,3 +1,4 @@
+import { syncListData } from './listSyncScope'
 import { throttle } from '@/utils/common'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -85,7 +86,8 @@ export class SnapshotDataManage {
       syncLog.warn(err)
       return null
     }
-    return listData
+    // Old client baselines remain readable without merging their account caches.
+    return syncListData(listData)
   }
 
   saveSnapshot = async(name: string, data: string) => {

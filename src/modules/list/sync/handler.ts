@@ -1,3 +1,5 @@
+import { observePeerAction, sendPeerAction } from './peerLists'
+import { syncListAction } from '../listSyncScope'
 // 这个文件导出的方法将暴露给客户端调用，第一个参数固定为当前 socket 对象
 // import { throttle } from '@common/utils/common'
 // import { sendSyncActionList } from '@main/modules/winMain'
@@ -194,8 +196,11 @@ const handleListAction = async(socket: LX.Socket, { action, data }: LX.Sync.List
 // }
 
 const handler: LX.Sync.ServerSyncHandlerListActions<LX.Socket> = {
-  async onListSyncAction(socket, action) {
+  async onListSyncAction(socket, message) {
     if (!socket.moduleReadys?.list) return
+    observePeerAction(socket, message)
+    const action = syncListAction(message)
+    if (!action) return
     const key = await handleListAction(socket, action)
     console.log(key)
     const userSpace = getUserSpace(socket.userInfo.name)
@@ -206,7 +211,7 @@ const handler: LX.Sync.ServerSyncHandlerListActions<LX.Socket> = {
     const currentId = socket.keyInfo.clientId
     socket.broadcast((client) => {
       if (client.keyInfo.clientId == currentId || !client.moduleReadys?.list || client.userInfo.name != currentUserName) return
-      void client.remoteQueueList.onListSyncAction(action).then(async() => {
+      void sendPeerAction(client, action).then(async() => {
         if (membershipChanged) notifyListChanged(client)
         return userSpace.listManage.updateDeviceSnapshotKey(client.keyInfo.clientId, key)
       }).catch(err => {

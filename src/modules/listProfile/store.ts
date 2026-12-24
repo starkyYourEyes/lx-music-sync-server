@@ -1,3 +1,4 @@
+import { isPlatformList } from '../list/listSyncScope'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -31,6 +32,7 @@ const copySnapshot = (snapshot: ProfileSnapshot): ProfileSnapshot => ({
 function decode(raw: string): StoreData {
   const data: StoreData = JSON.parse(raw)
   if (data?.version !== 1 || !Array.isArray(data.deletedIds) || !data.deletedIds.every(id => typeof id == 'string') || !isRecord(data.clients)) throw new Error('Invalid playlist profile store')
+  data.deletedIds = data.deletedIds.filter(id => !isPlatformList(id))
   data.snapshot = normalizeSnapshot(data.snapshot)
   for (const shared of Object.values(data.clients)) {
     if (!shared || !directions.includes(shared.mode)) throw new Error('Invalid shared profile mode')
@@ -129,7 +131,7 @@ export class ProfileStore {
   // Select the same members regardless of playlist display order. Reserve the
   // built-in lists first, then take distinct eligible IDs in lexical order.
   private membership(listIds: string[]) {
-    const valid = new Set(listIds.filter(safeId))
+    const valid = new Set(listIds.filter(id => safeId(id) && !isPlatformList(id)))
     const sorted = [...valid].sort()
     let eligible = sorted
     if (sorted.length > maxIds) {
@@ -165,7 +167,7 @@ export class ProfileStore {
     if (!removedIds.length && !skipped.size && isDeepStrictEqual(state.snapshot.listIds, ids)) return state
     const deleted = new Set(state.deletedIds)
     for (const id of [...removedIds, ...state.snapshot.listIds]) {
-      if (safeId(id) && !live.has(id) && !skipped.has(id)) deleted.add(id)
+      if (safeId(id) && !isPlatformList(id) && !live.has(id) && !skipped.has(id)) deleted.add(id)
     }
     for (const id of live) deleted.delete(id)
     const deletedIds = [...deleted].sort()

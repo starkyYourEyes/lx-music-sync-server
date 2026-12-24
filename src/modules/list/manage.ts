@@ -29,10 +29,7 @@ export class ListManage {
   }
 
   getCurrentListInfoKey = async() => {
-    const snapshotInfo = await this.snapshotDataManage.getSnapshotInfo()
-    if (snapshotInfo.latest) return snapshotInfo.latest
-    // snapshotInfo.latest = toMD5(JSON.stringify(await this.getListData()))
-    // this.snapshotDataManage.saveSnapshotInfo(snapshotInfo)
+    // The latest on-disk snapshot may predate platform list isolation.
     return this.createSnapshot()
   }
 

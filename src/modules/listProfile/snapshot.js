@@ -1,6 +1,7 @@
 // listProfile:1 wire rules shared with desktop listProfileSync and mobile listProfile/sync.
 /* eslint-disable @typescript-eslint/no-var-requires, @typescript-eslint/require-array-sort-compare */
 const { normalizeProfile, isRecord } = require('./profile')
+const { isPlatformList } = require('../list/listSyncScope')
 const fields = ['description', 'coverUrl', 'group', 'createdAt']
 const maxIds = 10000
 class SnapshotSizeError extends Error {}
@@ -16,8 +17,8 @@ const normalizeSnapshot = value => {
   checkSnapshotSize(value)
   return {
     version: 1,
-    listIds: [...new Set(value.listIds)].sort(),
-    profiles: Object.fromEntries(ids.sort().map(id => {
+    listIds: [...new Set(value.listIds.filter(id => !isPlatformList(id)))].sort(),
+    profiles: Object.fromEntries(ids.filter(id => !isPlatformList(id)).sort().map(id => {
       if (!isRecord(value.profiles[id])) throw new Error(`Invalid playlist profile: ${id}`)
       return [id, normalizeProfile(value.profiles[id])]
     }).filter(([, profile]) => Object.keys(profile).length)),

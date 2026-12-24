@@ -674,3 +674,49 @@ test('the current choice overrides the shared direction, which overrides a pendi
   assert.equal(peer.read().profiles.one.description, 'client')
   peer.close()
 })
+
+test('old account lists cannot re-enter through stored snapshots, reconnect, profiles or live broadcast', async() => {
+  const list = require('../src/modules/list/sync/sync')
+  const handler = require('../src/modules/list/sync/handler').default
+  const user = await initialize('alice')
+  const legacy = socket('alice', 'legacy-accounts')
+  const mobile = socket('alice', 'ordinary-only')
+  const cacheId = 'platform:qq_music:12:collected:23'
+  const ordinary = { id: 'wy_import', name: 'Manual import', locationUpdateTime: null, source: 'wy', sourceListId: '42' }
+  const cache = { ...ordinary, id: cacheId }
+  const data = await user.listManage.getListData()
+  const raw = { ...data, userList: [...data.userList, { ...cache, list: [] }] }
+  const history = user.listManage.snapshotDataManage
+  const key = require('../src/utils').toMD5(JSON.stringify(raw))
+  await history.saveSnapshot(key, JSON.stringify(raw))
+  await history.updateDeviceSnapshotKey(legacy.keyInfo.clientId, key)
+  assert.deepEqual(await history.getSnapshot(key), data)
+  assert.ok(JSON.parse(fs.readFileSync(path.join(history.snapshotDir, 'snapshot_' + key), 'utf8')).userList.some((item: any) => item.id == cacheId))
+  const broadcasts: any[] = []
+  mobile.remoteQueueList.onListSyncAction = async(message: any) => { broadcasts.push(message) }
+  legacy.remoteQueueList = {
+    list_sync_get_md5: async() => key,
+    list_sync_get_list_data: async() => raw,
+    list_sync_finished: async() => {},
+    list_sync_set_list_data: async() => assert.fail('legacy client must keep its platform cache'),
+    onListSyncAction: async(message: any) => { assert.ok(!JSON.stringify(message).includes('platform:')) },
+  }
+  try {
+    await list.sync(legacy)
+    assert.deepEqual(JSON.parse(JSON.stringify(await user.listManage.getListData())), data)
+    assert.deepEqual(broadcasts, [], 'platform-only differences must not trigger a full overwrite')
+    await handler.onListSyncAction(legacy, { action: 'list_music_overwrite', data: { listId: cacheId, musicInfos: [] } })
+    await handler.onListSyncAction(legacy, { action: 'list_remove', data: [cacheId] })
+    assert.equal(broadcasts.length, 0)
+    await handler.onListSyncAction(legacy, { action: 'list_create', data: { position: 0, listInfos: [ordinary, cache] } })
+    assert.deepEqual(broadcasts, [{ action: 'list_create', data: { position: 0, listInfos: [ordinary] } }])
+    assert.deepEqual((await user.listManage.getListData()).userList.map((item: any) => item.id), [ordinary.id, 'one'])
+    const stored = await user.profileStore.getSnapshot(['love', 'default', 'one', ordinary.id, cacheId])
+    assert.ok(!stored.listIds.includes(cacheId))
+    const result = await user.profileStore.apply(stored, { ...stored, profiles: { [cacheId]: { description: 'legacy' } } }, stored.listIds)
+    assert.ok(!Object.hasOwn(result.profiles, cacheId))
+  } finally {
+    legacy.close()
+    mobile.close()
+  }
+})
