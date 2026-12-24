@@ -9,12 +9,13 @@ LX Music 数据同步服务端。本项目目前用于收藏列表数据同步�
 | 歌单和歌曲 | 试听列表、我的收藏、自建／导入歌单；创建、删除、改名、排序、歌曲增删改、移动、合并和覆盖 |
 | 歌单资料 | 默认关闭，在 `config.js` 中设置 `'listProfile.enabled': true` 或设置环境变量 `LIST_PROFILE_ENABLED=true` 即可开启。支持 `listProfile:1` 的客户端之间可同步“我的／外部”分组、HTTP(S) 封面链接、简介和创建时间。列表及歌曲顺序继续使用 `list:1`。 |
 | 屏蔽列表 | 屏蔽规则及快照同步 |
+| 听歌时间 | 默认开启，把各设备的总时长、每天的时长、每首歌的时长和播放次数合在一起。需要支持 `listeningTime:1` 的客户端。 |
 | 一起听 | 房间和成员、播放状态／进度／速率、队列与控制权限 |
 | 数据管理 | 多用户隔离、设备连接码和密钥、离线合并、快照及保留上限 |
 
 自定义音源不再通过本服务同步。旧版本留在数据目录中的 `users/<用户目录>/userApi.json` 不再使用，可以手动删除。
 
-歌单资料同步的连接方法、版本要求、保存位置和验证范围见 [歌单完整列表同步说明](docs/playlist-profile-sync.md)。这些功能描述针对当前源码，部署后才会用于运行中的服务。
+歌单资料同步的连接方法、版本要求、保存位置和验证范围见 [歌单完整列表同步说明](docs/playlist-profile-sync.md)。听歌时间的计数方式和文件位置见 [听歌时间同步](docs/listening-time-sync.md)。这些功能描述针对当前源码，部署后才会用于运行中的服务。
 
 本项目需要有一些服务器操作经验的人使用，若遇到问题欢迎反馈。
 
@@ -82,7 +83,7 @@ npm run build
 
 ### 配置 `config.js`
 
-按照文件中的说明配置好本目录下的 `config.js` 文件。公共配置项 `'listProfile.enabled'` 控制所有用户的歌单资料同步，默认值为 `false`。设为 `true` 并重启服务后开启。
+按照文件中的说明配置好本目录下的 `config.js` 文件。公共配置项 `'listProfile.enabled'` 控制所有用户的歌单资料同步，默认值为 `false`。设为 `true` 并重启服务后开启。`'listeningTime.enabled'` 控制听歌时间同步，默认值为 `true`。
 
 ### 配置 `ecosystem.config.js` 中的 `env_production`
 
@@ -222,6 +223,7 @@ server {
 | `SERVER_NAME` | 同步服务名称。 |
 | `LIST_ADD_MUSIC_LOCATION_TYPE` | 公共添加歌曲到我的列表时的方式，可用值为 `top` 和 `bottom`。 |
 | `LIST_PROFILE_ENABLED` | 歌单资料同步开关。`true` 或 `1` 开启，`false` 或 `0` 关闭。这四个值优先于配置文件中的 `'listProfile.enabled'`。 |
+| `LISTENING_TIME_ENABLED` | 听歌时间同步开关，默认开启。可用值同上，优先于配置文件中的 `'listeningTime.enabled'`。 |
 | `LX_USER_` | 以 `LX_USER_` 开头的环境变量将被识别为用户配置，可用的配置语法为：<br />1. `LX_USER_user1='xxx'`；<br />2. `LX_USER_user1='{"password":"xxx"}'`。<br />其中 `LX_USER_` 会被去掉，剩下的 `user1` 为用户名，`xxx` 为用户密码（**连接码**）。<br />配置方式 1 为简写模式，只指定用户名及密码（链接码），其他配置使用公共配置。<br />配置方式 2 为 JSON 字符串格式，配置内容参考 `config.js`，由于该方式在变量名指定了用户名，所以 JSON 里的用户名是可选的。 |
 
 ### PM2 常用命令

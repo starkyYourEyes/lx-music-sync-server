@@ -7,6 +7,7 @@ const config: LX.Config = {
   maxSnapshotNum: 10, // 公共最大备份快照数
   'list.addMusicLocationType': 'top', // 公共添加歌曲到我的列表时的位置 top | bottom，参考客户端的「设置 → 列表设置 → 添加歌曲到列表时的位置」
   'listProfile.enabled': false, // 是否启用歌单资料同步
+  'listeningTime.enabled': true, // 是否启用听歌时间同步
 
   users: [
     // 用户配置例子

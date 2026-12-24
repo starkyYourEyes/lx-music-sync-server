@@ -144,15 +144,21 @@ if (envParams.LIST_ADD_MUSIC_LOCATION_TYPE) {
       break
   }
 }
-switch (envParams.LIST_PROFILE_ENABLED) {
-  case 'true':
-  case '1':
-    global.lx.config['listProfile.enabled'] = true
-    break
-  case 'false':
-  case '0':
-    global.lx.config['listProfile.enabled'] = false
-    break
+const switches = [
+  ['LIST_PROFILE_ENABLED', 'listProfile.enabled'],
+  ['LISTENING_TIME_ENABLED', 'listeningTime.enabled'],
+] as const
+for (const [env, key] of switches) {
+  switch (envParams[env]) {
+    case 'true':
+    case '1':
+      global.lx.config[key] = true
+      break
+    case 'false':
+    case '0':
+      global.lx.config[key] = false
+      break
+  }
 }
 
 if (envUsers.length) {

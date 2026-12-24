@@ -59,6 +59,11 @@ declare namespace LX {
     'listProfile.enabled': boolean
 
     /**
+     * 是否启用听歌时间同步
+     */
+    'listeningTime.enabled': boolean
+
+    /**
      * 同步用户
      */
     users: UserConfig[]

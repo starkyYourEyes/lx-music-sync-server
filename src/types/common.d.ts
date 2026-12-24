@@ -34,6 +34,7 @@ declare namespace LX {
       list?: false | ListConfig
       dislike?: false | DislikeConfig
       party?: false | PartyConfig
+      listeningTime?: false | Record<string, never>
     }
     type SupportedFeatures = Partial<{ [k in keyof EnabledFeatures]: number }>
   }

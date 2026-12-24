@@ -38,8 +38,13 @@ export const sync = async(socket: LX.Socket) => {
           await modules.party.sync(socket).catch(_ => _)
         }
         break
+      case 'listeningTime':
+        if (supportedFeatures.listeningTime && enabledFeatures.listeningTime) socket.feature.listeningTime = enabledFeatures.listeningTime
+        break
     }
     if (disconnected) throw new Error('disconnected')
   }
   await socket.remote.finished()
+  // 数据可能不小，又与歌单无关，不让它拖慢连接
+  void modules.listeningTime.sync(socket)
 }

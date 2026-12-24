@@ -39,6 +39,12 @@ const handler: LX.Sync.ServerSyncHandlerActions<LX.Socket> = {
           socket.moduleReadys.party = false
           if (feature.party) await modules.party.sync(socket).catch(_ => _)
           break
+        case 'listeningTime':
+          if (feature.listeningTime == null) continue
+          beforeFeature.listeningTime = feature.listeningTime
+          socket.moduleReadys.listeningTime = false
+          void modules.listeningTime.sync(socket)
+          break
       }
     }
   },

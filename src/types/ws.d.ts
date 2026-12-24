@@ -15,6 +15,7 @@ declare global {
         listProfile: boolean
         dislike: boolean
         party: boolean
+        listeningTime: boolean
       }
 
       onClose: (handler: (err: Error) => (void | Promise<void>)) => () => void
@@ -25,6 +26,7 @@ declare global {
       remoteQueueListProfile: LX.Sync.ClientSyncListProfileActions
       remoteQueueDislike: LX.Sync.ClientSyncDislikeActions
       remoteQueueParty: LX.Sync.ClientSyncPartyActions
+      remoteQueueListeningTime: LX.Sync.ClientSyncListeningTimeActions
     }
     type SocketServer = WS.Server<Socket>
   }

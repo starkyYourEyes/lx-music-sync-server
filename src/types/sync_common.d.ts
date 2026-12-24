@@ -39,6 +39,8 @@ declare namespace LX {
     }>
     type ServerSyncHandlerPartyActions<Socket> = WarpSyncHandlerActions<Socket, ServerSyncPartyActions>
 
+    type ServerSyncHandlerListeningTimeActions<Socket> = WarpSyncHandlerActions<Socket, ServerSyncListeningTimeActions>
+
     type ClientSyncActions = WarpPromiseRecord<{
       getEnabledFeatures: (serverType: ServerType, supportedFeatures: SupportedFeatures) => EnabledFeatures
       finished: () => void

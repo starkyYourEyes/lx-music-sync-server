@@ -8,6 +8,7 @@ export const ENV_PARAMS = [
   'MAX_SNAPSHOT_NUM',
   'LIST_ADD_MUSIC_LOCATION_TYPE',
   'LIST_PROFILE_ENABLED',
+  'LISTENING_TIME_ENABLED',
   'LX_USER_',
 ] as const
 
@@ -69,6 +70,7 @@ export const File = {
   dislikeDir: 'dislike',
   dislikeSnapshotDir: 'snapshot',
   dislikeSnapshotInfoJSON: 'snapshotInfo.json',
+  listeningTimeDir: 'listeningTime',
 } as const
 
 export const FeaturesList = [
@@ -76,4 +78,5 @@ export const FeaturesList = [
   'listProfile',
   'dislike',
   'party',
+  'listeningTime',
 ] as const
