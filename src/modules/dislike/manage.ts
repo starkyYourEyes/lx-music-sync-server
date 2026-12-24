@@ -34,14 +34,6 @@ export class DislikeManage {
     return md5
   }
 
-  getCurrentListInfoKey = async() => {
-    const snapshotInfo = await this.snapshotDataManage.getSnapshotInfo()
-    if (snapshotInfo.latest) return snapshotInfo.latest
-    // snapshotInfo.latest = toMD5((await this.getDislikeRules()).trim())
-    // this.snapshotDataManage.saveSnapshotInfo(snapshotInfo)
-    return this.createSnapshot()
-  }
-
   getDeviceCurrentSnapshotKey = async(clientId: string) => {
     // 最新的快照丢了时，读取的过程中会换掉设备的记录
     await this.dislikeDataManage.ready

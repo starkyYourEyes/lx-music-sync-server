@@ -2,8 +2,8 @@
 // import { throttle } from '@common/utils/common'
 // import { sendSyncActionList } from '@main/modules/winMain'
 // import { SYNC_CLOSE_CODE } from '@/constants'
-import { SYNC_CLOSE_CODE } from '@/constants'
 import { getUserSpace } from '@/user'
+import relay from './relay'
 // import { encryptMsg } from '@/utils/tools'
 
 // let wss: LX.SocketServer | null
@@ -32,24 +32,11 @@ const handleListAction = async(userName: string, param: LX.Sync.Dislike.ActionLi
 }
 const handler: LX.Sync.ServerSyncHandlerDislikeActions<LX.Socket> = {
   async onDislikeSyncAction(socket, action) {
-    if (!socket.moduleReadys?.dislike) return
+    if (!await relay.isFinished(socket)) return
     const key = await handleListAction(socket.userInfo.name, action)
     console.log(key)
-    const userSpace = getUserSpace(socket.userInfo.name)
-    await userSpace.dislikeManage.updateDeviceSnapshotKey(socket.keyInfo.clientId, key)
-    const currentUserName = socket.userInfo.name
-    const currentId = socket.keyInfo.clientId
-    socket.broadcast((client) => {
-      if (client.keyInfo.clientId == currentId || !client.moduleReadys?.dislike || client.userInfo.name != currentUserName) return
-      void client.remoteQueueDislike.onDislikeSyncAction(action).then(async() => {
-        return userSpace.dislikeManage.updateDeviceSnapshotKey(client.keyInfo.clientId, key)
-      }).catch(err => {
-      // TODO send status
-        client.close(SYNC_CLOSE_CODE.failed)
-        // client.moduleReadys.dislike = false
-        console.log(err.message)
-      })
-    })
+    await relay.recordSender(socket, key)
+    relay.broadcast(socket, action, key)
   },
 }
 

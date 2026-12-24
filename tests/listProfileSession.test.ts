@@ -65,7 +65,7 @@ const socket = (name: string, id: string) => {
 const initialize = async(name: string) => {
   const user = getUserSpace(name)
   await user.listManage.getListData()
-  await user.listManage.listDataManage.listDataOverwrite({ defaultList: [], loveList: [], userList: [{ id: 'one', name: 'One', locationUpdateTime: null, list: [] }] })
+  await user.listManage.listDataManage.listDataOverwrite({ defaultList: [], loveList: [], userList: [{ id: 'one', name: 'One', source: null, sourceListId: null, locationUpdateTime: null, list: [] } as any] })
   return user
 }
 const settle = async(check: () => Promise<boolean>) => {

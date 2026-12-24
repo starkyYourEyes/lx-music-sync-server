@@ -1,9 +1,10 @@
-import { finishPeerLists, readPeerLists, sendPeerAction, setPeerLists } from './peerLists'
+import { finishPeerLists, readPeerLists, setPeerLists } from './peerLists'
+import relay from './relay'
 // import { SYNC_CLOSE_CODE } from '@/constants'
-import { SYNC_CLOSE_CODE, TRANS_MODE } from '@/constants'
+import { TRANS_MODE } from '@/constants'
 import { getUserSpace, getUserConfig } from '@/user'
-import { buildUserListInfoFull } from '../utils'
-import { notifyListChanged, rememberMode } from '../../listProfile'
+import { buildUserListInfoFull, completeLists, dropEmptySongs } from '../utils'
+import { rememberMode } from '../../listProfile'
 // import { LIST_IDS } from '@common/constants'
 
 // type ListInfoType = LX.List.UserListInfoFull | LX.List.MyDefaultListInfoFull | LX.List.MyLoveListInfoFull
@@ -20,15 +21,19 @@ const patchListData = (listData: Partial<LX.Sync.List.ListData>): LX.Sync.List.L
   }, listData)
 }
 
+const uploadListData = async(socket: LX.Socket): Promise<LX.Sync.List.ListData> => {
+  console.log('uploadListData')
+  return completeLists(readPeerLists(socket, patchListData(await socket.remoteQueueList.list_sync_get_list_data())))
+}
 const getRemoteListData = async(socket: LX.Socket): Promise<LX.Sync.List.ListData> => {
-  console.log('getRemoteListData')
-  return readPeerLists(socket, patchListData(await socket.remoteQueueList.list_sync_get_list_data()))
+  return dropEmptySongs(await uploadListData(socket))
 }
 
 const getRemoteListMD5 = async(socket: LX.Socket): Promise<string> => {
   return socket.remoteQueueList.list_sync_get_md5()
 }
 
+/** 要合并时，等设备的数据传完再取：上传要等一会儿，早取的话会漏掉这期间别处的修改 */
 const getLocalListData = async(socket: LX.Socket): Promise<LX.Sync.List.ListData> => {
   return getUserSpace(socket.userInfo.name).listManage.getListData()
 }
@@ -42,35 +47,30 @@ const finishedSync = async(socket: LX.Socket) => {
 }
 
 
-const setLocalList = async(socket: LX.Socket, listData: LX.Sync.List.ListData) => {
-  await global.event_list.list_data_overwrite(socket.userInfo.name, listData, true, socket)
-  const userSpace = getUserSpace(socket.userInfo.name)
-  return userSpace.listManage.createSnapshot()
+/** 服务端当前数据的快照，之后别处的修改等这台设备同步完再发给它 */
+const takeSnapshot = async(socket: LX.Socket) => {
+  const key = await getUserSpace(socket.userInfo.name).listManage.getCurrentListInfoKey()
+  relay.hold(socket)
+  return key
 }
 
-const overwriteRemoteListData = async(socket: LX.Socket, listData: LX.Sync.List.ListData, key: string, excludeIds: string[] = []) => {
-  const action = { action: 'list_data_overwrite', data: listData } as const
-  const tasks: Array<Promise<void>> = []
-  const userSpace = getUserSpace(socket.userInfo.name)
-  socket.broadcast((client) => {
-    if (excludeIds.includes(client.keyInfo.clientId) || client.userInfo?.name != socket.userInfo.name || !client.moduleReadys?.list) return
-    tasks.push(sendPeerAction(client, action).then(async() => {
-      notifyListChanged(client)
-      return userSpace.listManage.updateDeviceSnapshotKey(client.keyInfo.clientId, key)
-    }).catch(err => {
-      // TODO send status
-      client.close(SYNC_CLOSE_CODE.failed)
-      // client.moduleReadys.list = false
-      console.log(err.message)
-    }))
-  })
-  if (!tasks.length) return
-  await Promise.all(tasks)
+const setLocalList = async(socket: LX.Socket, listData: LX.Sync.List.ListData) => {
+  await global.event_list.list_data_overwrite(socket.userInfo.name, listData, true, socket)
+  return takeSnapshot(socket)
+}
+
+const updateSnapshotKey = async(socket: LX.Socket, key: string) => {
+  await getUserSpace(socket.userInfo.name).listManage.updateDeviceSnapshotKey(socket.keyInfo.clientId, key)
 }
 const setRemotelList = async(socket: LX.Socket, listData: LX.Sync.List.ListData, key: string): Promise<void> => {
   await setPeerLists(socket, listData)
-  const userSpace = getUserSpace(socket.userInfo.name)
-  await userSpace.listManage.updateDeviceSnapshotKey(socket.keyInfo.clientId, key)
+  await updateSnapshotKey(socket, key)
+}
+/** 把服务端的新数据发给所有设备。要同时发出去，有先后的话，别处接着做的修改会先到，再被这份数据盖掉 */
+const sendListData = async(socket: LX.Socket, listData: LX.Sync.List.ListData, key: string, requiredUpdateRemoteListData = true) => {
+  relay.broadcast(socket, { action: 'list_data_overwrite', data: listData }, key)
+  if (requiredUpdateRemoteListData) await setRemotelList(socket, listData, key)
+  else await updateSnapshotKey(socket, key)
 }
 
 type UserDataObj = Map<string, LX.List.UserListInfoFull>
@@ -184,7 +184,8 @@ const handleMergeListData = async(socket: LX.Socket): Promise<[LX.Sync.List.List
 
   if (mode == 'cancel') throw new Error('cancel')
   await rememberMode(socket, mode)
-  const [remoteListData, localListData] = await Promise.all([getRemoteListData(socket), getLocalListData(socket)])
+  const remoteListData = await getRemoteListData(socket)
+  const localListData = await getLocalListData(socket)
   console.log('handleMergeListData', 'remoteListData, localListData')
   let listData: LX.Sync.List.ListData
   let requiredUpdateLocalListData = true
@@ -218,37 +219,29 @@ const handleMergeListData = async(socket: LX.Socket): Promise<[LX.Sync.List.List
 }
 
 const handleSyncList = async(socket: LX.Socket) => {
-  const [remoteListData, localListData] = await Promise.all([getRemoteListData(socket), getLocalListData(socket)])
+  const remoteListData = await getRemoteListData(socket)
+  const localListData = await getLocalListData(socket)
   console.log('handleSyncList', 'remoteListData, localListData')
   console.log('localListData', localListData.defaultList.length || localListData.loveList.length || localListData.userList.length)
   console.log('remoteListData', remoteListData.defaultList.length || remoteListData.loveList.length || remoteListData.userList.length)
-  const userSpace = getUserSpace(socket.userInfo.name)
-  const clientId = socket.keyInfo.clientId
   if (localListData.defaultList.length || localListData.loveList.length || localListData.userList.length) {
     if (remoteListData.defaultList.length || remoteListData.loveList.length || remoteListData.userList.length) {
       const [mergedList, requiredUpdateLocalListData, requiredUpdateRemoteListData] = await handleMergeListData(socket)
       console.log('handleMergeListData', 'mergedList', requiredUpdateLocalListData, requiredUpdateRemoteListData)
-      let key
       if (requiredUpdateLocalListData) {
-        key = await setLocalList(socket, mergedList)
-        await overwriteRemoteListData(socket, mergedList, key, [clientId])
-        if (!requiredUpdateRemoteListData) await userSpace.listManage.updateDeviceSnapshotKey(clientId, key)
-      }
-      if (requiredUpdateRemoteListData) {
-        if (!key) key = await userSpace.listManage.getCurrentListInfoKey()
-        await setRemotelList(socket, mergedList, key)
+        const key = await setLocalList(socket, mergedList)
+        await sendListData(socket, mergedList, key, requiredUpdateRemoteListData)
+      } else {
+        await setRemotelList(socket, mergedList, await takeSnapshot(socket))
       }
     } else {
-      await setRemotelList(socket, localListData, await userSpace.listManage.getCurrentListInfoKey())
+      await setRemotelList(socket, localListData, await takeSnapshot(socket))
     }
+  } else if (remoteListData.defaultList.length || remoteListData.loveList.length || remoteListData.userList.length) {
+    const key = await setLocalList(socket, remoteListData)
+    await sendListData(socket, remoteListData, key, false)
   } else {
-    let key: string
-    if (remoteListData.defaultList.length || remoteListData.loveList.length || remoteListData.userList.length) {
-      key = await setLocalList(socket, remoteListData)
-      await overwriteRemoteListData(socket, remoteListData, key, [clientId])
-    }
-    key ??= await userSpace.listManage.getCurrentListInfoKey()
-    await userSpace.listManage.updateDeviceSnapshotKey(clientId, key)
+    await updateSnapshotKey(socket, await takeSnapshot(socket))
   }
 }
 
@@ -298,7 +291,7 @@ const checkListLatest = async(socket: LX.Socket) => {
   const remoteListMD5 = await getRemoteListMD5(socket)
   const userSpace = getUserSpace(socket.userInfo.name)
   const userCurrentListInfoKey = await userSpace.listManage.getDeviceCurrentSnapshotKey(socket.keyInfo.clientId)
-  const currentListInfoKey = await userSpace.listManage.getCurrentListInfoKey()
+  const currentListInfoKey = await takeSnapshot(socket)
   // console.log('checkListLatest', remoteListMD5, currentListInfoKey)
   const latest = remoteListMD5 == currentListInfoKey
   if (latest && userCurrentListInfoKey != currentListInfoKey) await userSpace.listManage.updateDeviceSnapshotKey(socket.keyInfo.clientId, currentListInfoKey)
@@ -314,14 +307,15 @@ const handleMergeListDataFromSnapshot = async(socket: LX.Socket, snapshot: LX.Sy
   if (await checkListLatest(socket)) return
 
   const addMusicLocationType = getUserConfig(socket.userInfo.name)['list.addMusicLocationType']
-  const [remoteListData, localListData] = await Promise.all([getRemoteListData(socket), getLocalListData(socket)])
+  const uploadedListData = await uploadListData(socket)
+  const localListData = await getLocalListData(socket)
   // A legacy peer hashes its platform caches too. When shared lists agree,
   // advance only this device's baseline instead of rewriting all other devices.
-  if (JSON.stringify(remoteListData) == JSON.stringify(localListData)) {
-    const { listManage } = getUserSpace(socket.userInfo.name)
-    await listManage.updateDeviceSnapshotKey(socket.keyInfo.clientId, await listManage.getCurrentListInfoKey())
+  if (JSON.stringify(uploadedListData) == JSON.stringify(localListData)) {
+    await updateSnapshotKey(socket, await takeSnapshot(socket))
     return
   }
+  const remoteListData = dropEmptySongs(uploadedListData)
   const newListData: LX.Sync.List.ListData = {
     defaultList: [],
     loveList: [],
@@ -385,9 +379,7 @@ const handleMergeListDataFromSnapshot = async(socket: LX.Socket, snapshot: LX.Sy
 
   newListData.userList = newUserList
   const key = await setLocalList(socket, newListData)
-  const err = await setRemotelList(socket, newListData, key).catch(err => err)
-  await overwriteRemoteListData(socket, newListData, key, [socket.keyInfo.clientId])
-  if (err) throw err
+  await sendListData(socket, newListData, key)
 }
 
 const syncList = async(socket: LX.Socket) => {
@@ -458,8 +450,9 @@ export const sync = async(socket: LX.Socket) => {
   syncingId = socket.keyInfo.clientId
   await syncList(socket).then(async() => {
     await finishedSync(socket)
-    socket.moduleReadys.list = true
+    relay.finish(socket)
   }).finally(() => {
+    relay.drop(socket)
     syncingId = null
   })
 }

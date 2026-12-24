@@ -1,10 +1,11 @@
-import { observePeerAction, sendPeerAction } from './peerLists'
+import { observePeerAction } from './peerLists'
+import relay, { isMembershipChange } from './relay'
 import { syncListAction } from '../listSyncScope'
+import { cleanAction, pickByIds } from '../utils'
 // 这个文件导出的方法将暴露给客户端调用，第一个参数固定为当前 socket 对象
 // import { throttle } from '@common/utils/common'
 // import { sendSyncActionList } from '@main/modules/winMain'
 // import { SYNC_CLOSE_CODE } from '@/constants'
-import { SYNC_CLOSE_CODE } from '@/constants'
 import { getUserSpace } from '@/user'
 import { notifyListChanged } from '../../listProfile'
 // import { encryptMsg } from '@/utils/tools'
@@ -13,6 +14,25 @@ import { notifyListChanged } from '../../listProfile'
 // let removeListener: (() => void) | null
 
 // type listAction = 'list:action'
+
+/** 服务端没有的不用移动，也不能转发：旧版客户端移动不认识的歌曲时会存进空的条目 */
+const skipUnknownIds = async(userName: string, message: LX.Sync.List.ActionList): Promise<LX.Sync.List.ActionList | null> => {
+  const { listDataManage } = getUserSpace(userName).listManage
+  switch (message.action) {
+    case 'list_update_position': {
+      const { userList } = await listDataManage.getListData()
+      const ids = pickByIds(userList, message.data.ids).picked.map(list => list.id)
+      return ids.length ? { ...message, data: { ...message.data, ids } } : null
+    }
+    case 'list_music_update_position': {
+      const songs = await listDataManage.getListMusics(message.data.listId)
+      const ids = pickByIds(songs, message.data.ids).picked.map(song => song.id)
+      return ids.length ? { ...message, data: { ...message.data, ids } } : null
+    }
+    default:
+      return message
+  }
+}
 
 const handleListAction = async(socket: LX.Socket, { action, data }: LX.Sync.List.ActionList) => {
   const userName = socket.userInfo.name
@@ -197,30 +217,16 @@ const handleListAction = async(socket: LX.Socket, { action, data }: LX.Sync.List
 
 const handler: LX.Sync.ServerSyncHandlerListActions<LX.Socket> = {
   async onListSyncAction(socket, message) {
-    if (!socket.moduleReadys?.list) return
+    if (!await relay.isFinished(socket)) return
     observePeerAction(socket, message)
-    const action = syncListAction(message)
+    const sharedAction = syncListAction(cleanAction(message))
+    const action = sharedAction && await skipUnknownIds(socket.userInfo.name, sharedAction)
     if (!action) return
     const key = await handleListAction(socket, action)
     console.log(key)
-    const userSpace = getUserSpace(socket.userInfo.name)
-    await userSpace.listManage.updateDeviceSnapshotKey(socket.keyInfo.clientId, key)
-    const membershipChanged = action.action == 'list_create' || action.action == 'list_remove' || action.action == 'list_data_overwrite'
-    if (membershipChanged) notifyListChanged(socket)
-    const currentUserName = socket.userInfo.name
-    const currentId = socket.keyInfo.clientId
-    socket.broadcast((client) => {
-      if (client.keyInfo.clientId == currentId || !client.moduleReadys?.list || client.userInfo.name != currentUserName) return
-      void sendPeerAction(client, action).then(async() => {
-        if (membershipChanged) notifyListChanged(client)
-        return userSpace.listManage.updateDeviceSnapshotKey(client.keyInfo.clientId, key)
-      }).catch(err => {
-      // TODO send status
-        client.close(SYNC_CLOSE_CODE.failed)
-        // client.moduleReadys.list = false
-        console.log(err.message)
-      })
-    })
+    await relay.recordSender(socket, key)
+    if (isMembershipChange(action)) notifyListChanged(socket)
+    relay.broadcast(socket, action, key)
   },
 }
 

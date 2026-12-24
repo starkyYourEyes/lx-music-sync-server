@@ -2,6 +2,7 @@ import { arrPush, arrPushByPosition, arrUnshift } from '@/utils/common'
 import { LIST_IDS } from '@/constants'
 import { syncLog } from '@/utils/log4js'
 import { type SnapshotDataManage } from './snapshotDataManage'
+import { pickByIds } from './utils'
 
 export class ListDataManage {
   snapshotDataManage: SnapshotDataManage
@@ -41,12 +42,13 @@ export class ListDataManage {
     this.allMusicList.clear()
   }
 
+  /** 返回的是复制的，可能要排队等着发给设备，不能跟着之后的修改变 */
   getListData = async(): Promise<LX.Sync.List.ListData> => {
     await this.ready
     return {
-      defaultList: this.allMusicList.get(LIST_IDS.DEFAULT) ?? [],
-      loveList: this.allMusicList.get(LIST_IDS.LOVE) ?? [],
-      userList: this.userLists.map(l => ({ ...l, list: this.allMusicList.get(l.id) ?? [] })),
+      defaultList: [...this.allMusicList.get(LIST_IDS.DEFAULT) ?? []],
+      loveList: [...this.allMusicList.get(LIST_IDS.LOVE) ?? []],
+      userList: this.userLists.map(l => ({ ...l, list: [...this.allMusicList.get(l.id) ?? []] })),
     }
   }
 
@@ -56,9 +58,9 @@ export class ListDataManage {
     return this.userLists
   }
 
-  private readonly setMusicList = (listId: string, musicList: LX.Music.MusicInfo[]): LX.Music.MusicInfo[] => {
-    this.allMusicList.set(listId, musicList)
-    return musicList
+  /** 存的是复制的，传进来的可能还要转发给其他设备 */
+  private readonly setMusicList = (listId: string, musicList: LX.Music.MusicInfo[]) => {
+    this.allMusicList.set(listId, [...musicList])
   }
 
   private readonly removeMusicList = (id: string) => {
@@ -74,16 +76,16 @@ export class ListDataManage {
   }: LX.List.UserListInfo, position: number) => {
     if (position < 0 || position >= this.userLists.length) {
       this.userLists.push({
-        name,
         id,
+        name,
         source,
         sourceListId,
         locationUpdateTime,
       })
     } else {
       this.userLists.splice(position, 0, {
-        name,
         id,
+        name,
         source,
         sourceListId,
         locationUpdateTime,
@@ -212,22 +214,12 @@ export class ListDataManage {
 
   userListsUpdatePosition = async(position: number, ids: string[]) => {
     await this.ready
-    const newUserLists = [...this.userLists]
 
     // console.log(position, ids)
 
-    const updateLists: LX.List.UserListInfo[] = []
-
     // const targetItem = list[position]
-    const map = new Map<string, LX.List.UserListInfo>()
-    for (const item of newUserLists) map.set(item.id, item)
-    for (const id of ids) {
-      const listInfo = map.get(id) as LX.List.UserListInfo
-      listInfo.locationUpdateTime = Date.now()
-      updateLists.push(listInfo)
-      map.delete(id)
-    }
-    newUserLists.splice(0, newUserLists.length, ...newUserLists.filter(mInfo => map.has(mInfo.id)))
+    const { picked: updateLists, rest: newUserLists } = pickByIds(this.userLists, ids)
+    for (const listInfo of updateLists) listInfo.locationUpdateTime = Date.now()
     newUserLists.splice(Math.min(position, newUserLists.length), 0, ...updateLists)
 
     this.setUserLists(newUserLists)
@@ -338,14 +330,7 @@ export class ListDataManage {
     // console.time('ts')
 
     // const list = createSortedList(targetList, position, ids)
-    const infos: LX.Music.MusicInfo[] = []
-    const map = new Map<string, LX.Music.MusicInfo>()
-    for (const item of targetList) map.set(item.id, item)
-    for (const id of ids) {
-      infos.push(map.get(id) as LX.Music.MusicInfo)
-      map.delete(id)
-    }
-    const list = targetList.filter(mInfo => map.has(mInfo.id))
+    const { picked: infos, rest: list } = pickByIds(targetList, ids)
     arrPushByPosition(list, infos, Math.min(position, list.length))
 
     targetList.splice(0, targetList.length)
