@@ -1,8 +1,8 @@
 # LX Music Sync Server
 
-LX Music 数据同步服务端。本项目目前用于收藏列表数据同步，类似桌面版的数据同步服务，只不过它现在是一个独立版的服务，可以将其部署到服务器上使用。
+LX Music 和 Nyatune 的数据同步服务端，可以部署到自己的服务器上，在多台设备之间同步歌单和屏蔽列表、合计听歌时间，也能和朋友一起听。
 
-## 当前工作区功能
+## 功能
 
 | 功能 | 支持范围 |
 | --- | --- |
@@ -13,9 +13,11 @@ LX Music 数据同步服务端。本项目目前用于收藏列表数据同步�
 | 一起听 | 房间、密码和成员，同步播放／暂停／进度／速率，共享队列，仅房主控制或全员控制，断线重连和房主接替 |
 | 数据管理 | 多用户隔离、设备连接码和密钥、离线合并、快照及保留上限 |
 
+歌单资料、听歌时间和一起听从 2.2.0 开始提供，要配合 Nyatune [桌面版 3.1.0](https://github.com/starkyYourEyes/lx-music-desktop/releases)、[手机版 3.5.0](https://github.com/starkyYourEyes/lx-music-mobile/releases) 或更新的版本使用。版本号写在 `package.json` 里，各版本的改动见[更新日志](CHANGELOG.md)。
+
 自定义音源不再通过本服务同步。旧版本留在数据目录中的 `users/<用户目录>/userApi.json` 不再使用，可以手动删除。
 
-歌单资料同步的连接方法、版本要求、保存位置和验证范围见 [歌单完整列表同步说明](docs/playlist-profile-sync.md)。听歌时间的计数方式和文件位置见 [听歌时间同步](docs/listening-time-sync.md)，一起听的接口见 [一起听接口说明](docs/party-sync-api.md)。这些功能描述针对当前源码，部署后才会用于运行中的服务。
+歌单资料同步的连接方法、版本要求、保存位置和验证范围见 [歌单完整列表同步说明](docs/playlist-profile-sync.md)。听歌时间的计数方式和文件位置见 [听歌时间同步](docs/listening-time-sync.md)，一起听的接口见 [一起听接口说明](docs/party-sync-api.md)。这里说的是最新源码的功能，更新代码后要重新构建并重启服务才会生效。
 
 本项目需要有一些服务器操作经验的人使用，若遇到问题欢迎反馈。
 
@@ -83,7 +85,7 @@ npm run build
 
 ### 配置 `config.js`
 
-按照文件中的说明配置好本目录下的 `config.js` 文件。公共配置项 `'listProfile.enabled'` 控制所有用户的歌单资料同步，默认值为 `false`。设为 `true` 并重启服务后开启。`'listeningTime.enabled'` 控制听歌时间同步，默认值为 `true`。
+按照文件中的说明配置好本目录下的 `config.js` 文件。公共配置项 `'listProfile.enabled'` 控制所有用户的歌单资料同步，默认值为 `false`。设为 `true` 并重启服务后开启。`'listeningTime.enabled'` 控制听歌时间同步，默认值为 `true`，客户端连上后会自动上传听歌记录，包括以前的。不需要时，启动服务前设为 `false`。
 
 ### 配置 `ecosystem.config.js` 中的 `env_production`
 
@@ -179,7 +181,7 @@ server {
 
 若更新日志无特别说明，注意保留**你修改过**的 `config.js`、`ecosystem.config.js` 或 `Dockerfile` 之类的配置文件，以及 `data`、`logs` 目录即可，其他的都可以删除后再将新版本的文件复制进去，以下是更新日志无特别说明的更新流程：
 
-使用在 GitHub Releases 下载的压缩包运行的服务：
+使用在 GitHub Releases 下载的压缩包运行的服务（[本仓库的 Releases](https://github.com/starkyYourEyes/lx-music-sync-server/releases) 里没有新版本的压缩包时，请下载本仓库的源码，按下面「使用源码编译运行的服务」的步骤更新）：
 
 1. 删除项目目录下的 `server`、`node_modules` 目录以及 `index.js`、`package.json`、`package-lock.json` 文件；
 2. 将新版本的 `server` 目录以及 `index.js`、`package.json`、`package-lock.json` 文件复制进去；
@@ -188,11 +190,11 @@ server {
 
 使用源码编译运行的服务：
 
-1. 重新下载源码或使用 Git 将代码更新到最新版本；
+1. 重新下载本仓库的源码，或使用 Git 将代码更新到最新版本（从原项目克隆的，先执行 `git remote set-url origin https://github.com/starkyYourEyes/lx-music-sync-server.git`）；
 2. 执行 `npm ci` 与 `npm run build`；
 3. 重启你的服务。
 
-使用 `docker:` 将代码更新到最新后，再打包镜像即可。
+使用 Docker 运行的服务：将代码更新到最新，重新构建镜像，再用新镜像重建容器，保留 `/server/data` 里的数据。原来用 Docker Hub 镜像的，也要改用自己构建的镜像。
 
 ## 从快照文件恢复数据
 
@@ -205,7 +207,7 @@ server {
 1. 停止同步服务；
 2. 修改 `data/users/<用户名>/list/snapshotInfo.json` 里面的 `latest` 为你那个备份文件的 key 名（即 `snapshot` 文件夹下去掉 `snapshot_` 前缀后的名字）；
 3. 删除 `snapshotInfo.json` 文件内 `clients` 内的所有设备信息，删除后的内容类似于：`{...其他内容,"clients":{}}`；
-4. 启用同步服务，连接后勾选「完全覆盖」，选择「远程覆盖本地」。
+4. 启用同步服务，连接后选择用服务端的歌单完全覆盖本机：Nyatune 桌面版勾选「完全覆盖」，再点「用对方覆盖本机」；手机版选「用服务器的替换本机的」，再打开「删除另一边的全部歌单」；LX Music 勾选「完全覆盖」，再选「远程列表」覆盖「本机列表」。
 
 ## 附录
 
@@ -241,6 +243,6 @@ server {
 docker build -t lx-music-sync-server .
 ```
 
-或者使用已发布到 Docker Hub 的镜像：<https://hub.docker.com/r/lyswhut/lx-music-sync-server>
+或者使用已发布到 Docker Hub 的镜像：<https://hub.docker.com/r/lyswhut/lx-music-sync-server>。这是原项目的镜像，停在 2.1.2，没有歌单资料、听歌时间和一起听。
 
 也可以看此 Issue 提供的解决方案：<https://github.com/lyswhut/lx-music-sync-server/issues/4>

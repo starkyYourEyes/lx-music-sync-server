@@ -6,6 +6,42 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [2.2.0](https://github.com/starkyYourEyes/lx-music-sync-server/compare/91a1205...v2.2.0) - 2026-12-25
+
+### 升级说明
+
+可以从 2.1.2 直接升级，步骤见 [Readme 的「升级新版本」](https://github.com/starkyYourEyes/lx-music-sync-server#升级新版本)。保留 `config.js` 和 `data` 目录，不改配置也能用，歌单会原样沿用。先更新服务端，再更新客户端。旧版客户端照常同步歌单。
+
+例外：用户是在 `config.js` 里用 `'env.LX_USER_名字'` 设置的，要改这一行。2.1.2 把用户名存成了 `env.名字`，现在存成 `名字`，不改会当成新用户，设备要重新配对，服务端的歌单也从空的开始。改成 `'env.LX_USER_env.名字'`，就能接着用原来的数据。
+
+听歌时间同步默认开启。不想上传听歌记录的，启动新版服务前，先按下面「听歌时间」一条关掉。
+
+更新后写入的数据文件只有运行服务的账号能读。用别的账号备份 `data` 的，要换成这个账号或者 root，不然会漏掉这些文件。
+
+新增的三项功能要配合 Nyatune [桌面版 3.1.0](https://github.com/starkyYourEyes/lx-music-desktop/releases)、[手机版 3.5.0](https://github.com/starkyYourEyes/lx-music-mobile/releases) 或更新的版本使用。
+
+2.1.2 及更早的版本来自原项目 [lyswhut/lx-music-sync-server](https://github.com/lyswhut/lx-music-sync-server)。
+
+### 新增
+
+- 一起听：几台设备进同一个房间，一起播放、暂停和切歌，共用一个待播队列。房主可以设密码和人数上限，也可以只让自己控制播放。重启服务后，房间会消失
+- 听歌时间：把各台设备的听歌时长和播放次数合在一起。**默认开启，客户端连上后会自动上传听歌记录，包括以前的**。不需要的话，启动前在 `config.js` 里把 `'listeningTime.enabled'` 设为 `false`（没有这一行就加上），或者设置环境变量 `LISTENING_TIME_ENABLED=false`
+- 歌单资料：同步歌单的分组、封面（只限网络图片）、简介和创建时间。默认关闭，把 `'listProfile.enabled'` 设为 `true` 后开启
+
+### 优化
+
+- 从音乐平台账号自动载入的歌单不再同步，留在各自的设备上
+- 启动时只显示用户名，不再显示连接密码。PM2 或 Docker 以前记下的日志里可能还留着密码（`logs` 目录里没有）
+- 已经同步好的设备没有回应时（比如电脑睡眠了），其他设备不用再等它
+
+### 修复
+
+- 磁盘写满或突然断电后，歌单文件可能损坏，服务会当它是空的，把连上来的设备也清空。现在改用最近一份能读出来的备份；备份也全坏了时，各台设备像第一次连接那样重新同步，问到同步方式时选「合并」就不会丢歌单
+- 一台设备正在同步时，其他设备的修改会丢失：新建的歌单消失，删掉的又出现，改名被还原
+- 一个连接发来异常数据，会让整个服务停掉
+- 手机上新建的歌单改名后，桌面端会断开连接
+- 移动或排序服务端没有的歌曲后，这个用户的歌单再也同步不了
+
 ## [2.1.2](https://github.com/lyswhut/lx-music-sync-server/compare/v2.1.1...v2.1.2) - 2023-10-26
 
 ### 修复
