@@ -12,7 +12,7 @@ Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
 可以从 2.1.2 直接升级，步骤见 [Readme 的「升级新版本」](https://github.com/starkyYourEyes/lx-music-sync-server#升级新版本)。保留 `config.js` 和 `data` 目录，不改配置也能用，歌单会原样沿用。先更新服务端，再更新客户端。旧版客户端照常同步歌单。
 
-例外：用户是在 `config.js` 里用 `'env.LX_USER_名字'` 设置的，要改这一行。2.1.2 把用户名存成了 `env.名字`，现在存成 `名字`，不改会当成新用户，设备要重新配对，服务端的歌单也从空的开始。改成 `'env.LX_USER_env.名字'`，就能接着用原来的数据。
+例外：用户是在 `config.js` 里用 `'env.LX_USER_名字'` 设置的，要改这一行。2.1.2 把用户名存成了 `env.名字`，现在存成 `名字`，不改的话，配对过的设备会一直连不上，也不会再让你输入连接码。改成 `'env.LX_USER_env.名字'`，就能接着用原来的数据，不用重新配对。
 
 听歌时间同步默认开启。不想上传听歌记录的，启动新版服务前，先按下面「听歌时间」一条关掉。
 
@@ -25,8 +25,8 @@ Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 ### 新增
 
 - 一起听：几台设备进同一个房间，一起播放、暂停和切歌，共用一个待播队列。房主可以设密码和人数上限，也可以只让自己控制播放。重启服务后，房间会消失
-- 听歌时间：把各台设备的听歌时长和播放次数合在一起。**默认开启，客户端连上后会自动上传听歌记录，包括以前的**。不需要的话，启动前在 `config.js` 里把 `'listeningTime.enabled'` 设为 `false`（没有这一行就加上），或者设置环境变量 `LISTENING_TIME_ENABLED=false`
-- 歌单资料：同步歌单的分组、封面（只限网络图片）、简介和创建时间。默认关闭，把 `'listProfile.enabled'` 设为 `true` 后开启
+- 听歌时间：把各台设备的听歌时长和播放次数合在一起。**默认开启，客户端连上后会自动上传听歌记录，包括以前的**。不需要的话，启动前在 `config.js` 里把 `'listeningTime.enabled'` 设为 `false`；从旧版升级的没有这一行，在 `users: [` 上面加一行 `'listeningTime.enabled': false,`。也可以设置环境变量 `LISTENING_TIME_ENABLED=false`，但 `pm2 restart` 不会读取新设的环境变量，用 PM2 的请改 `config.js`
+- 歌单资料：同步歌单的分组、封面（只限网络图片）、简介和创建时间。默认关闭，把 `'listProfile.enabled'` 设为 `true` 后开启（没有这一行的，加法同上）
 
 ### 优化
 

@@ -68,7 +68,7 @@ npm i -g pm2
 
 ### 安装依赖
 
-*若安装依赖过程中出现因 `utf-8-validate` 包编译失败的错误，请尝试搜索相关错误解决。若实在无法解决，则可以编辑 `package.json` 文件删除`dependencies` 下的 `utf-8-validate` 后，重新运行 `npm ci --omit=dev` 或 `npm ci` 即可。*
+*若因为 `bufferutil` 或 `utf-8-validate` 包编译失败，依赖装不上，在下面的安装命令后面加上 `--ignore-scripts` 重新运行即可，不影响使用。*
 
 如果你是在 GitHub Releases 下载的压缩包，则解压后在项目目录执行以下命令安装依赖：
 
@@ -86,6 +86,8 @@ npm run build
 ### 配置 `config.js`
 
 按照文件中的说明配置好本目录下的 `config.js` 文件。公共配置项 `'listProfile.enabled'` 控制所有用户的歌单资料同步，默认值为 `false`。设为 `true` 并重启服务后开启。`'listeningTime.enabled'` 控制听歌时间同步，默认值为 `true`，客户端连上后会自动上传听歌记录，包括以前的。不需要时，启动服务前设为 `false`。
+
+服务默认只能从本机连接，由 Nginx 之类的反向代理转发。只在局域网里用、不装 Nginx 的，去掉 `'env.BIND_IP': '0.0.0.0',` 前面的 `//`。
 
 ### 配置 `ecosystem.config.js` 中的 `env_production`
 
@@ -186,7 +188,7 @@ server {
 1. 删除项目目录下的 `server`、`node_modules` 目录以及 `index.js`、`package.json`、`package-lock.json` 文件；
 2. 将新版本的 `server` 目录以及 `index.js`、`package.json`、`package-lock.json` 文件复制进去；
 3. 执行 `npm ci --omit=dev`；
-4. 重启服务，执行 `pm2 restart <服务名称/ID>` 重启服务（可以先执行 `pm2 list` 查看服务 ID 或名称）。
+4. 重启服务，执行 `pm2 restart <服务名称/ID>` 重启服务（可以先执行 `pm2 list` 查看服务 ID 或名称）。改过 `ecosystem.config.js` 里的环境变量的，要执行 `pm2 restart ecosystem.config.js --env production` 才会生效。
 
 使用源码编译运行的服务：
 
