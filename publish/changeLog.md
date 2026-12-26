@@ -1,33 +1,16 @@
 ### 升级说明
 
-可以从 2.1.2 直接升级，步骤见 [Readme 的「升级新版本」](https://github.com/starkyYourEyes/lx-music-sync-server#升级新版本)。保留 `config.js` 和 `data` 目录，不改配置也能用，歌单会原样沿用。先更新服务端，再更新客户端。旧版客户端照常同步歌单。
+从 2.2.0 升级，按 [Readme 的「升级新版本」](https://github.com/starkyYourEyes/lx-music-sync-server#升级新版本)操作，配置和数据都不用改。有两种情况，操作前要先多做一步：
 
-例外：用户是在 `config.js` 里用 `'env.LX_USER_名字'` 设置的，要改这一行。2.1.2 把用户名存成了 `env.名字`，现在存成 `名字`，不改的话，配对过的设备会一直连不上，也不会再让你输入连接码。改成 `'env.LX_USER_env.名字'`，就能接着用原来的数据，不用重新配对。
+- 从 2.1.2 升到 2.2.0 后，设备一直连不上的：先照下面两条改好 `config.js`。升级以后，在设备上重新启用同步
+- 用 Git 更新源码，又执行过 `npm audit fix` 的：先执行 `git checkout package-lock.json`，不然更新会中止
 
-听歌时间同步默认开启。不想上传听歌记录的，启动新版服务前，先按下面「听歌时间」一条关掉。
+从 2.1.2 可以直接升到 2.2.1，先看 [2.2.0 的升级说明](https://github.com/starkyYourEyes/lx-music-sync-server/releases/tag/v2.2.0)。最要紧的有两条，都是在启动新版服务前改 `config.js`（用 Docker 的，构建镜像前就要改好）：
 
-更新后写入的数据文件只有运行服务的账号能读。用别的账号备份 `data` 的，要换成这个账号或者 root，不然会漏掉这些文件。
-
-新增的三项功能要配合 Nyatune [桌面版 3.1.0](https://github.com/starkyYourEyes/lx-music-desktop/releases)、[手机版 3.5.0](https://github.com/starkyYourEyes/lx-music-mobile/releases) 或更新的版本使用。
-
-2.1.2 及更早的版本来自原项目 [lyswhut/lx-music-sync-server](https://github.com/lyswhut/lx-music-sync-server)。
-
-### 新增
-
-- 一起听：几台设备进同一个房间，一起播放、暂停和切歌，共用一个待播队列。房主可以设密码和人数上限，也可以只让自己控制播放。重启服务后，房间会消失
-- 听歌时间：把各台设备的听歌时长和播放次数合在一起。**默认开启，客户端连上后会自动上传听歌记录，包括以前的**。不需要的话，启动前在 `config.js` 里把 `'listeningTime.enabled'` 设为 `false`；从旧版升级的没有这一行，在 `users: [` 上面加一行 `'listeningTime.enabled': false,`。也可以设置环境变量 `LISTENING_TIME_ENABLED=false`，但 `pm2 restart` 不会读取新设的环境变量，用 PM2 的请改 `config.js`
-- 歌单资料：同步歌单的分组、封面（只限网络图片）、简介和创建时间。默认关闭，把 `'listProfile.enabled'` 设为 `true` 后开启（没有这一行的，加法同上）
-
-### 优化
-
-- 从音乐平台账号自动载入的歌单不再同步，留在各自的设备上
-- 启动时只显示用户名，不再显示连接密码。PM2 或 Docker 以前记下的日志里可能还留着密码（`logs` 目录里没有）
-- 已经同步好的设备没有回应时（比如电脑睡眠了），其他设备不用再等它
+- 听歌时间同步默认开启，客户端连上后会自动上传听歌记录，包括以前的。不想上传的，在 `users: [` 的上面加一行 `'listeningTime.enabled': false,`
+- 用户是在 `config.js` 里用 `'env.LX_USER_名字'` 设置的，要改成 `'env.LX_USER_env.名字'`，才能接着用原来的数据。不改的话，设备要重新输入连接码（2.2.0 是一直连不上），服务端的歌单也从空的开始
 
 ### 修复
 
-- 磁盘写满或突然断电后，歌单文件可能损坏，服务会当它是空的，把连上来的设备也清空。现在改用最近一份能读出来的备份；备份也全坏了时，各台设备像第一次连接那样重新同步，问到同步方式时选「合并」就不会丢歌单
-- 一台设备正在同步时，其他设备的修改会丢失：新建的歌单消失，删掉的又出现，改名被还原
-- 一个连接发来异常数据，会让整个服务停掉
-- 手机上新建的歌单改名后，桌面端会断开连接
-- 移动或排序服务端没有的歌曲后，这个用户的歌单再也同步不了
+- 给用户改名后，配对过的设备一直连不上，也不会再要求输入连接码。更新服务端后，重新启用同步，或者重新打开软件，就会要求输入（手机上在设置的「数据同步」里）。改名前先看 [Readme 的「改用户名或连接码」](https://github.com/starkyYourEyes/lx-music-sync-server#改用户名或连接码)
+- 更新 `ws` 和 `flatted`，修复这两个依赖已知的漏洞。从源码安装时，npm 还会提示构建工具有漏洞，服务运行时用不到它们，不用处理
