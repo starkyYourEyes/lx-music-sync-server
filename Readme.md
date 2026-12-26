@@ -89,6 +89,8 @@ npm run build
 
 服务默认只能从本机连接，由 Nginx 之类的反向代理转发。只在局域网里用、不装 Nginx 的，去掉 `'env.BIND_IP': '0.0.0.0',` 前面的 `//`。
 
+以后要改用户名或连接码的，先看[改用户名或连接码](#改用户名或连接码)。
+
 ### 配置 `ecosystem.config.js` 中的 `env_production`
 
 可以在这里配置 PM2 的启动配置，具体根据你的需求配置
@@ -192,11 +194,27 @@ server {
 
 使用源码编译运行的服务：
 
-1. 重新下载本仓库的源码，或使用 Git 将代码更新到最新版本（从原项目克隆的，先执行 `git remote set-url origin https://github.com/starkyYourEyes/lx-music-sync-server.git`）；
+1. 重新下载本仓库的源码，或使用 Git 将代码更新到最新版本（从原项目克隆的，先执行 `git remote set-url origin https://github.com/starkyYourEyes/lx-music-sync-server.git`）。Git 提示 `config.js` 之类的配置文件会被覆盖时，先把它们复制到别处，用 `git checkout <文件名>` 还原，更新后再复制回来；
 2. 执行 `npm ci` 与 `npm run build`；
 3. 重启你的服务。
 
 使用 Docker 运行的服务：将代码更新到最新，重新构建镜像，再用新镜像重建容器，保留 `/server/data` 里的数据。原来用 Docker Hub 镜像的，也要改用自己构建的镜像。
+
+## 改用户名或连接码
+
+用户写在 `config.js` 里的，改完重启服务就生效。写在 `ecosystem.config.js` 里的，要先执行 `pm2 delete <服务名称/ID>`，再执行 `npm run prd`；设置过开机启动的，最后再执行一次 `pm2 save`。
+
+用 Docker 的，改了环境变量要重建容器，改了 `config.js` 还要先重新构建镜像。重建时保留 `/server/data` 里的数据，不然等于全新安装。
+
+改连接码（`password`）不影响配对过的设备。
+
+用户名只用来在服务端区分不同的用户，没有必要就不要改。改名等于换成一个新用户：
+
+- 配对过的设备要重新输入连接码。在设备上重新启用同步，或者重新打开软件，就会要求输入（手机上在设置的「数据同步」里）；
+- 歌单和听歌时间会由设备重新上传，问到同步方式时选「合并」。已经不用的设备，还有重装软件以前的听歌时间，一般不会再算进合计；
+- 原来的数据留在 `data/users` 里，不影响使用，不用删。
+
+连接码输错多次后，同一个 IP 的设备两天内都连不上，重启服务可以解除。
 
 ## 从快照文件恢复数据
 
@@ -244,6 +262,8 @@ server {
 ```bash
 docker build -t lx-music-sync-server .
 ```
+
+`config.js` 会打包进镜像，构建后再改它，要重新构建镜像、重建容器才生效。
 
 或者使用已发布到 Docker Hub 的镜像：<https://hub.docker.com/r/lyswhut/lx-music-sync-server>。这是原项目的镜像，停在 2.1.2，没有歌单资料、听歌时间和一起听。
 
