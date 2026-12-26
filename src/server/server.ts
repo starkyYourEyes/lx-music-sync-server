@@ -69,6 +69,7 @@ const handleConnection = async(socket: LX.Socket, request: IncomingMessage) => {
   }
   const user = global.lx.config.users.find(u => u.name == userName)
   if (!user) {
+    // 不能改成握手时返回 401：正在运行的客户端会一直重试，用 failed 关掉它才停。之后重新开启同步时，/ah 会让它要连接码
     socket.close(SYNC_CLOSE_CODE.failed)
     return
   }

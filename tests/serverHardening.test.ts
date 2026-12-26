@@ -63,7 +63,7 @@ async function launchServer(mode: 'normal' | 'duplicate' | 'invalid-config' = 'n
     env: {
       ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LX_USER_'))),
       BIND_IP: host, PORT: String(port), LOG_PATH: logPath, DATA_PATH: dir, CONFIG_PATH: configPath,
-      PROXY_HEADER: 'x-test-ip', LX_USER_alice: password,
+      PROXY_HEADER: 'x-test-ip', LX_USER_alice: mode === 'invalid-config' ? undefined : password,
       LIST_PROFILE_ENABLED: profile?.env,
     },
   })
@@ -120,11 +120,11 @@ async function signal(server: Server, action: string, expected: string | boolean
   assert.equal((await ack)[0], expected)
 }
 
-function pair(server: Server, device: string, secret = password, ip = host) {
+function pair(server: Server, device: string, secret = password, ip = host, headers: Record<string, string> = {}) {
   const keyBody = publicKey.split('\n').filter(line => line && !line.startsWith('-----')).join('')
   const text = [SYNC_CODE.authMsg, keyBody, device, 'lx_music_mobile'].join('\n')
   const key = Buffer.from(toMD5(secret).substring(0, 16)).toString('base64')
-  return get(server.port, '/ah', { m: aesEncrypt(text, key), 'x-test-ip': ip })
+  return get(server.port, '/ah', { m: aesEncrypt(text, key), 'x-test-ip': ip, ...headers })
 }
 
 async function connect(server: Server, device: string) {
@@ -345,6 +345,66 @@ describe('damaged files at start', () => {
       assert.equal(body, SYNC_CODE.idPrefix + String(serverId))
       assert.equal(version, 2)
       assert.equal(kept(server.dir, File.serverInfoJSON).length, 1)
+    } finally {
+      await server.stop()
+    }
+  })
+})
+
+describe('devices of a user that was renamed or removed in the config', () => {
+  const key = randomBytes(16).toString('base64')
+  const device = (clientId: string) => ({ clientId, deviceName: clientId, key, isMobile: false, lastConnectDate: 0 })
+  const login = (server: Server, clientId: string, ip: string, clientKey = key) => {
+    return get(server.port, '/ah', { i: clientId, m: aesEncrypt(SYNC_CODE.authMsg + clientId, clientKey), 'x-test-ip': ip })
+  }
+  const closeCode = async(server: Server, clientId: string, ip: string) => {
+    const query = new URLSearchParams({ i: clientId, t: aesEncrypt(SYNC_CODE.msgConnect, key) })
+    const ws = new WebSocket('ws://' + host + ':' + String(server.port) + '/socket?' + query.toString(), { headers: { 'x-test-ip': ip } })
+    return (await once(ws, 'close', { signal: AbortSignal.timeout(3000) }))[0]
+  }
+  let server: Server
+  before(async() => {
+    server = await launchServer('normal', undefined, (dir, userDir) => {
+      const oldDir = path.join(dir, File.userDir, getUserDirname('old name'))
+      fs.mkdirSync(oldDir)
+      fs.writeFileSync(path.join(oldDir, File.userDevicesJSON), JSON.stringify({ userName: 'old name', clients: { left: device('left') } }))
+      fs.writeFileSync(path.join(userDir, File.userDevicesJSON), JSON.stringify({ userName: 'full', clients: { known: device('known') } }))
+    })
+    await ready(server)
+  })
+  after(async() => { if (server) await server.stop() })
+
+  it('refuses their old key, which makes the apps ask for the code, and never blocks the address for it', async() => {
+    const ip = '192.0.2.20'
+    for (let i = 0; i < 12; i++) assert.deepEqual(await login(server, 'left', ip), { code: 401, body: SYNC_CODE.msgAuthFailed })
+    assert.equal((await login(server, 'known', ip)).code, 200)
+    assert.equal((await pair(server, 'paired again', password, ip)).code, 200)
+  })
+
+  it('does not let anybody try codes with the ID of such a device, because these refusals are not counted', async() => {
+    assert.equal((await pair(server, 'guess', password, '192.0.2.23', { i: 'left' })).code, 401)
+  })
+
+  it('ends the connection of an app that is running with the code that stops it from trying again', async() => {
+    for (let i = 0; i < 12; i++) assert.equal(await closeCode(server, 'left', '192.0.2.21'), SYNC_CLOSE_CODE.failed)
+  })
+
+  it('still counts wrong keys for a device whose user exists', async() => {
+    const ip = '192.0.2.22'
+    const wrongKey = randomBytes(16).toString('base64')
+    for (let i = 0; i < 10; i++) assert.equal((await login(server, 'known', ip, wrongKey)).code, 401)
+    assert.equal((await login(server, 'known', ip)).code, 403)
+  })
+
+  it('does not make the apps ask for a code when there are no users at all, as with a config that cannot be read: no code would be right', async() => {
+    const server = await launchServer('invalid-config', undefined, (dir, userDir) => {
+      fs.writeFileSync(path.join(userDir, File.userDevicesJSON), JSON.stringify({ userName: 'full', clients: { known: device('known') } }))
+    })
+    try {
+      await ready(server)
+      assert.match(server.output(), /No User/)
+      assert.equal((await login(server, 'known', host)).code, 200)
+      assert.equal(await closeCode(server, 'known', host), SYNC_CLOSE_CODE.failed)
     } finally {
       await server.stop()
     }

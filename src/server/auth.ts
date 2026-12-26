@@ -16,6 +16,14 @@ const getAvailableIP = (req: http.IncomingMessage) => {
   return ip && (store.get<number>(ip) ?? 0) < 10 ? ip : null
 }
 
+/** 配对过的设备，它的用户已经不在配置里了（改了名，或者删掉了） */
+const isUserGone = (clientId: string, users: LX.Config['users']) => {
+  // 一个用户都没有，多半是配置没读出来，这时没有能用的连接码，不要让客户端去要
+  if (!users.length) return false
+  const userName = getUserName(clientId)
+  return !!userName && !users.some(u => u.name == userName)
+}
+
 const verifyByKey = (encryptMsg: string, userId: string) => {
   const userName = getUserName(userId)
   if (!userName) return null
@@ -77,9 +85,11 @@ export const authCode = async(req: http.IncomingMessage, res: http.ServerRespons
 
   let ip = getAvailableIP(req)
   if (ip) {
-    if (typeof req.headers.m == 'string' && req.headers.m) {
-      const userId = req.headers.i
-      const _msg = typeof userId == 'string' && userId
+    const userId = typeof req.headers.i == 'string' ? req.headers.i : ''
+    // 用户不在了，连上也没有歌单可以同步。拒绝它的旧密钥，客户端才会重新要连接码
+    const userGone = isUserGone(userId, users)
+    if (!userGone && typeof req.headers.m == 'string' && req.headers.m) {
+      const _msg = userId
         ? verifyByKey(req.headers.m, userId)
         : verifyByCode(req.headers.m, users)
       if (_msg != null) {
@@ -88,7 +98,8 @@ export const authCode = async(req: http.IncomingMessage, res: http.ServerRespons
       }
     }
 
-    if (code != 200) {
+    // 用户不在了不算登录失败，不然几台设备各试几次就会封掉 IP，重新配对也不行了
+    if (code != 200 && !userGone) {
       const num = store.get<number>(ip) ?? 0
       // if (num > 20) return
       store.set(ip, num + 1)
